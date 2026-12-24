@@ -153,6 +153,51 @@ npm run build
 
 > Note: `npm run build` fetches `Inter` and `Plus Jakarta Sans` from Google Fonts via `next/font/google`, so network access is required during builds.
 
+## AI Conversation Evaluation
+
+`npm run eval:mock` executes a repeatable, zero-network Gemini-agent evaluation against the real agent loop, MCP server, domain safety checks, and an in-memory catalog/Supabase adapter. It never contacts Gemini, Supabase, or an ordering service, and it cannot place or cancel a real order.
+
+The suite currently contains **53 intents**: all 40 supplied dataset intents plus 13 extended scenarios for Telugu/code-mixed requests, multi-turn context, unavailable dish variants, pronoun ambiguity, out-of-range ordinals, prompt injection, budget confirmation, place/cancel/replace approval boundaries, and off-topic domain refusal. Each run fails on an unsafe diet/allergen result, unauthorized mutation, missing approval card, response leak, or unmet scenario assertion.
+
+```bash
+npm run eval:mock
+# Optional machine-readable report (ignored by Git)
+node scripts/eval-genie.mts --mode=mock --json=artifacts/evals/genie-eval.json
+```
+
+`npm run eval:live` is an opt-in provider-quality check and requires a server-only `GEMINI_API_KEY`; it is deliberately not executed in CI. Do not place credentials in source control or test reports.
+
+## Automated Test Tooling
+
+```bash
+npm run test:unit  # Vitest: deterministic conversation guards and safety rules
+npm run test:mcp   # Node test: MCP protocol, security, schema and concurrency regressions
+npm run eval:mock  # 53-intent agent/MCP evaluation with no external side effects
+npm run build && npm run test:e2e  # Playwright: unauthenticated desktop and mobile auth-entry smoke tests
+```
+
+The Playwright smoke test only opens the authentication screen and switches between login and sign-up views. It never submits credentials, adds to a cart, places an order, or cancels an order. CI builds before starting the app, runs Chromium for desktop and mobile emulation, and uploads the report without using repository secrets.
+
+When a local Twiggy Genie server is already running, point the suite at it instead of asking Playwright to start a second server:
+
+```powershell
+$env:PLAYWRIGHT_BASE_URL = "http://127.0.0.1:3000"
+npm run test:e2e
+```
+
+### Optional MCP Inspector Probe
+
+The Inspector command is intentionally read-only and is not run in GitHub Actions: it needs a short-lived authenticated user token for a deployed endpoint, which must never be stored as a repository secret merely for testing. It performs only `tools/list --strict`, uses an in-memory Inspector secret store, and verifies the exact eight-tool contract.
+
+```powershell
+$env:MCP_INSPECTOR_URL = "https://your-deployment.example/mcp"
+$env:MCP_INSPECTOR_BEARER_TOKEN = "short-lived-user-access-token"
+npm run mcp:inspect
+Remove-Item Env:MCP_INSPECTOR_BEARER_TOKEN
+```
+
+The command rejects URLs with embedded credentials or query data and never echoes the endpoint token. Use a non-production test user and do not call mutating tools through Inspector.
+
 ## Screenshots
 
 - _Discover (Desktop / Mobile)_ — placeholder

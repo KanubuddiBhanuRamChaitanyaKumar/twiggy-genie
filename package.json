@@ -7,9 +7,14 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "vitest run",
+    "test:unit": "vitest run",
     "test:mcp": "node --test scripts/test-mcp-regressions.mjs",
     "eval:mock": "node scripts/eval-genie.mts --mode=mock",
-    "eval:live": "node scripts/eval-genie.mts --mode=live"
+    "eval:live": "node scripts/eval-genie.mts --mode=live",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "mcp:inspect": "node scripts/inspect-mcp.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

@@ -12,6 +12,10 @@
 
 # testing
 /coverage
+/.vitest
+/playwright-report
+/test-results
+/artifacts/evals
 
 # next.js
 /.next/

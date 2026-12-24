@@ -47,6 +47,7 @@ export default defineConfig({
           NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "placeholder-publishable-key",
           SUPABASE_URL: "https://placeholder.supabase.co",
           SUPABASE_SERVICE_ROLE_KEY: "placeholder-service-role-key",
+          ...(isCi ? {} : { TWIGGY_NEXT_DIST_DIR: ".next-playwright" }),
         },
       },
 });

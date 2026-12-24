@@ -18,7 +18,7 @@ test("unauthenticated visitors can view and switch the Figma-preserving auth ent
     page.getByRole("heading", { name: "Welcome Back!" })
   ).toBeVisible();
   await expect(page.getByLabel("Email Address")).toBeVisible();
-  await expect(page.getByLabel("Password")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Password" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Sign In" })).toBeVisible();
 
   await page.getByRole("button", { name: "Create account" }).click();

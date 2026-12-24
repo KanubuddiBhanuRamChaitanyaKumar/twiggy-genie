@@ -1,26 +1,485 @@
-@import "tailwindcss";
+﻿@import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  /* Twiggy Genie Design System tokens */
+  --color-forest: #103d2c;
+  --color-forest-hover: #0c2f22;
+  --color-forest-pressed: #092319;
+  --color-lime: #c9ef78;
+  --color-lime-hover: #b7e45a;
+  --color-lime-pressed: #a4d444;
+  --color-canvas: #f8f7f2;
+  --color-surface: #ffffff;
+  --color-subtle: #f1f0e9;
+  --color-charcoal: #202922;
+  --color-text-secondary: #535e55;
+  --color-border-subtle: #e3e2d9;
+  --color-border-control: #81877d;
+  --color-disabled-bg: #e7e6df;
+  --color-disabled-fg: #636961;
+
+  /* Semantic feedback colors */
+  --color-success-bg: #e4f1e8;
+  --color-success-fg: #103d2c;
+  --color-success-border: #b8d9c3;
+  --color-warning-bg: #f9ead9;
+  --color-warning-fg: #6b3b10;
+  --color-warning-border: #e5c6a3;
+  --color-danger-bg: #fbe9e5;
+  --color-danger-fg: #8e2b1e;
+  --color-danger-border: #e6bdb4;
+  --color-danger-solid: #8e2b1e;
+  --color-danger-hover: #752217;
+  --color-danger-pressed: #5d1b12;
+
+  /* Spacing rhythm (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-14: 56px;
+  --space-16: 64px;
+  --space-20: 80px;
+  --space-24: 96px;
+
+  /* Radii */
+  --radius-tag: 8px;
+  --radius-control: 12px;
+  --radius-card: 16px;
+  --radius-panel: 24px;
+  --radius-feature: 32px;
+  --radius-pill: 999px;
+
+  /* Shadows */
+  --shadow-raised: 0 3px 12px rgba(16, 61, 44, 0.08);
+  --shadow-overlay: 0 16px 48px rgba(16, 61, 44, 0.17);
+  --shadow-card: 0 1px 2px rgba(16, 61, 44, 0.05), 0 12px 32px -20px rgba(16, 61, 44, 0.28);
+  --shadow-lift: 0 2px 4px rgba(16, 61, 44, 0.07), 0 22px 44px -22px rgba(16, 61, 44, 0.38);
+  --shadow-rail: 0 -8px 28px -12px rgba(16, 61, 44, 0.3);
+
+  /* Additive v0 discovery & menu accents */
+  --color-forest-deep: #0b2d20;
+  --color-forest-soft: #1c4c3a;
+  --color-lime-deep: #b8e45f;
+  --color-lime-soft: #ebf7d4;
+  --color-auth-canvas: #fbf8ea;
+  --color-backdrop: #f6f5f0;
+  --color-field-border: #dce3dc;
+  --color-mist: #c2d3c6;
+  --color-veg: #1e7a46;
+  --color-egg: #96681a;
+  --color-nonveg: #a63a2c;
+  --color-spice: #c05a2b;
+  --color-rating: #a9711a;
+
+  /* Additive v0 Auth shadows */
+  --shadow-auth-card: 0 34px 72px -34px rgba(16, 61, 44, 0.42), 0 2px 10px rgba(16, 61, 44, 0.06);
+  --shadow-auth-badge: 0 12px 24px -12px rgba(16, 61, 44, 0.35);
+  --shadow-field-focus: 0 0 0 3px rgba(201, 239, 120, 0.55);
+  --shadow-field-error: 0 0 0 3px rgba(166, 58, 44, 0.16);
+
+  /* Legacy variable aliases mapped to the new design system */
+  --background: var(--color-canvas);
+  --foreground: var(--color-charcoal);
+  --muted: var(--color-text-secondary);
+  --brand: var(--color-forest);
+  --brand-dark: var(--color-forest-hover);
+  --green: var(--color-forest);
+  --surface: var(--color-surface);
+  --border: var(--color-border-subtle);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  /* Palette */
+  --color-forest: var(--color-forest);
+  --color-forest-hover: var(--color-forest-hover);
+  --color-forest-pressed: var(--color-forest-pressed);
+  --color-lime: var(--color-lime);
+  --color-lime-hover: var(--color-lime-hover);
+  --color-lime-pressed: var(--color-lime-pressed);
+  --color-canvas: var(--color-canvas);
+  --color-surface: var(--color-surface);
+  --color-subtle: var(--color-subtle);
+  --color-charcoal: var(--color-charcoal);
+  --color-secondary: var(--color-text-secondary);
+  --color-border-subtle: var(--color-border-subtle);
+  --color-border-control: var(--color-border-control);
+  --color-disabled-bg: var(--color-disabled-bg);
+  --color-disabled-fg: var(--color-disabled-fg);
+
+  /* Semantic */
+  --color-success-bg: var(--color-success-bg);
+  --color-success-fg: var(--color-success-fg);
+  --color-success-border: var(--color-success-border);
+  --color-warning-bg: var(--color-warning-bg);
+  --color-warning-fg: var(--color-warning-fg);
+  --color-warning-border: var(--color-warning-border);
+  --color-danger-bg: var(--color-danger-bg);
+  --color-danger-fg: var(--color-danger-fg);
+  --color-danger-border: var(--color-danger-border);
+  --color-danger: var(--color-danger-solid);
+  --color-danger-hover: var(--color-danger-hover);
+  --color-danger-pressed: var(--color-danger-pressed);
+
+  /* Typography */
+  --font-sans: var(--font-inter), "Inter", Arial, sans-serif;
+  --font-heading: var(--font-plus-jakarta-sans), "Plus Jakarta Sans", Arial,
+    sans-serif;
+
+  /* Radii */
+  --radius-tag: var(--radius-tag);
+  --radius-control: var(--radius-control);
+  --radius-card: var(--radius-card);
+  --radius-panel: var(--radius-panel);
+  --radius-feature: var(--radius-feature);
+  --radius-pill: var(--radius-pill);
+
+  /* Shadows */
+  --shadow-raised: var(--shadow-raised);
+  --shadow-overlay: var(--shadow-overlay);
+  --shadow-card: var(--shadow-card);
+  --shadow-lift: var(--shadow-lift);
+  --shadow-rail: var(--shadow-rail);
+
+  /* Additive v0 discovery & menu accents */
+  --color-forest-deep: var(--color-forest-deep);
+  --color-forest-soft: var(--color-forest-soft);
+  --color-lime-deep: var(--color-lime-deep);
+  --color-lime-soft: var(--color-lime-soft);
+  --color-auth-canvas: var(--color-auth-canvas);
+  --color-backdrop: var(--color-backdrop);
+  --color-field-border: var(--color-field-border);
+  --color-mist: var(--color-mist);
+  --color-veg: var(--color-veg);
+  --color-egg: var(--color-egg);
+  --color-nonveg: var(--color-nonveg);
+  --color-spice: var(--color-spice);
+  --color-rating: var(--color-rating);
+
+  /* Additive v0 Auth shadows */
+  --shadow-auth-card: var(--shadow-auth-card);
+  --shadow-auth-badge: var(--shadow-auth-badge);
+  --shadow-field-focus: var(--shadow-field-focus);
+  --shadow-field-error: var(--shadow-field-error);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    min-height: 100%;
+    scroll-behavior: smooth;
+    scroll-padding-top: 5.5rem;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--color-canvas);
+    color: var(--color-charcoal);
+    font-family: var(--font-inter), "Inter", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-plus-jakarta-sans), "Plus Jakarta Sans", Arial,
+      sans-serif;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 1;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-forest);
+    outline-offset: 2px;
+  }
+
+  .on-forest :focus-visible,
+  [data-surface="forest"] :focus-visible {
+    outline: 2px solid var(--color-lime);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--color-lime);
+    color: var(--color-forest);
+  }
+}
+
+@keyframes tg-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.tg-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--color-subtle) 25%,
+    #e9e8e0 50%,
+    var(--color-subtle) 75%
+  );
+  background-size: 200% 100%;
+  animation: tg-shimmer 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .tg-skeleton {
+    animation: none;
+    background: var(--color-subtle);
+  }
+}
+
+/* Preserved legacy CSS class aliases mapped to the new design system */
+@layer components {
+  .app-shell {
+    min-height: 100vh;
+    background: var(--color-canvas);
+  }
+
+  .page-container {
+    width: min(1280px, calc(100% - 48px));
+    margin: 0 auto;
+  }
+
+  .panel {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-raised);
+  }
+
+  .primary-button {
+    border: 0;
+    border-radius: var(--radius-control);
+    min-height: 48px;
+    padding: 12px 20px;
+    background: var(--color-forest);
+    color: #ffffff;
+    font-weight: 600;
+    transition: background-color 160ms ease, transform 160ms ease;
+  }
+
+  .primary-button:hover:not(:disabled) {
+    background: var(--color-forest-hover);
+    transform: translateY(-1px);
+  }
+
+  .primary-button:active:not(:disabled) {
+    background: var(--color-forest-pressed);
+    transform: translateY(0);
+  }
+
+  .primary-button:disabled {
+    background: var(--color-disabled-bg);
+    color: var(--color-disabled-fg);
+  }
+
+  .secondary-button {
+    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-control);
+    min-height: 44px;
+    padding: 10px 16px;
+    background: var(--color-surface);
+    color: var(--color-forest);
+    font-weight: 600;
+    transition: background-color 160ms ease, border-color 160ms ease;
+  }
+
+  .secondary-button:hover:not(:disabled) {
+    background: var(--color-success-bg);
+    border-color: var(--color-forest);
+  }
+
+  .secondary-button:disabled {
+    background: var(--color-disabled-bg);
+    border-color: var(--color-border-subtle);
+    color: var(--color-disabled-fg);
+  }
+
+  .field {
+    width: 100%;
+    min-height: 48px;
+    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-control);
+    padding: 12px 14px;
+    background: var(--color-surface);
+    color: var(--color-charcoal);
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+  }
+
+  .field:focus {
+    outline: none;
+    border-color: var(--color-forest);
+    box-shadow: 0 0 0 2px rgba(16, 61, 44, 0.2);
+  }
+
+  .field:disabled {
+    background: var(--color-disabled-bg);
+    border-color: var(--color-border-subtle);
+    color: var(--color-disabled-fg);
+    cursor: not-allowed;
+  }
+
+  .muted {
+    color: var(--color-text-secondary);
+  }
+}
+
+@media (max-width: 639px) {
+  .page-container {
+    width: min(100% - 32px, 1280px);
+  }
+
+  .panel {
+    border-radius: var(--radius-card);
+  }
+}
+
+@media (min-width: 1024px) {
+  .page-container {
+    width: min(1280px, calc(100% - 64px));
+  }
+}
+
+/* Fixed Twiggy Genie backdrop — mounted strictly inside DiscoverView's isolated
+   stacking context so protected screens remain completely unaffected. */
+.twiggy-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: linear-gradient(90deg, #fdf8e5 0%, #fef9eb 30%, #fef9eb 70%, #fdf7e6 100%);
+}
+
+.twiggy-backdrop__picture {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+.twiggy-backdrop__image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center bottom;
+}
+
+.twiggy-backdrop__wash {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      64% 32% at 50% 100%,
+      rgb(254 249 235 / 0.55) 0%,
+      rgb(254 249 235 / 0.3) 55%,
+      rgb(254 249 235 / 0) 100%
+    ),
+    linear-gradient(
+      to bottom,
+      rgb(254 249 235 / 0.94) 0%,
+      rgb(254 249 235 / 0.88) 11%,
+      rgb(254 249 235 / 0.6) 25%,
+      rgb(254 249 235 / 0.14) 40%,
+      rgb(254 249 235 / 0.06) 100%
+    );
+}
+
+.twiggy-backdrop__veil {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: min(1640px, 100%);
+  transform: translateX(-50%);
+  background: linear-gradient(
+    90deg,
+    rgb(254 249 235 / 0) 0%,
+    rgb(254 249 235 / 0.7) 6%,
+    rgb(254 249 235 / 0.7) 94%,
+    rgb(254 249 235 / 0) 100%
+  );
+}
+
+/* Order tracking motion: card rise-in, progress lines drawing and the live current-step halo.
+   Applied through motion-safe utilities so reduced-motion users get the static states. */
+@keyframes twiggy-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes twiggy-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes twiggy-halo {
+  0% {
+    transform: scale(1);
+    opacity: 0.65;
+  }
+  70%,
+  100% {
+    transform: scale(1.7);
+    opacity: 0;
+  }
 }

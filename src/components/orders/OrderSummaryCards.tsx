@@ -1,0 +1,190 @@
+import {
+  CircleCheck,
+  Clock,
+  ReceiptIndianRupee,
+  XCircle,
+  type LucideIcon,
+} from "lucide-react";
+import { cn } from "@/components/ui";
+import { ORDER_PROGRESS_STEPS } from "@/lib/constants";
+import {
+  formatCurrency,
+  formatDateTime,
+  formatStatusLabel,
+  formatTime,
+} from "@/lib/format";
+import {
+  getProgressStepIndex,
+  getStepIcon,
+  isActiveOrderStatus,
+} from "./orders-helpers";
+
+type IconTone = "lime" | "neutral" | "forest";
+type BadgeKind = "live" | "paid" | "status" | "cancelled";
+
+interface SummaryCardItem {
+  id: string;
+  label: string;
+  value: string;
+  meta: string;
+  icon: LucideIcon;
+  tone: IconTone;
+  badge: { label: string; kind: BadgeKind };
+}
+
+const ICON_TONES: Record<IconTone, string> = {
+  lime: "bg-lime-soft text-forest",
+  neutral: "bg-subtle text-forest",
+  forest: "bg-forest text-lime",
+};
+
+function SummaryBadge({ label, kind }: SummaryCardItem["badge"]) {
+  if (kind === "live") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-lime-soft px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-forest">
+        <span aria-hidden="true" className="relative flex size-1.5">
+          <span className="absolute inline-flex size-full rounded-full bg-forest/60 motion-safe:animate-ping" />
+          <span className="relative inline-flex size-1.5 rounded-full bg-forest" />
+        </span>
+        {label}
+      </span>
+    );
+  }
+
+  if (kind === "paid") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-subtle px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-forest">
+        <CircleCheck aria-hidden="true" className="size-3.5" strokeWidth={2.2} />
+        {label}
+      </span>
+    );
+  }
+
+  if (kind === "cancelled") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-danger-bg px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-danger-fg">
+        <XCircle aria-hidden="true" className="size-3.5" strokeWidth={2.2} />
+        {label}
+      </span>
+    );
+  }
+
+  return (
+    <span className="inline-flex shrink-0 items-center rounded-full bg-lime px-2.5 py-1 text-[11px] font-bold text-forest">
+      {label}
+    </span>
+  );
+}
+
+export interface OrderSummaryCardsProps {
+  status: string;
+  subtotal: number;
+  deliveryFee: number;
+  totalAmount: number;
+  estimatedDelivery: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function OrderSummaryCards({
+  status,
+  subtotal,
+  deliveryFee,
+  totalAmount,
+  estimatedDelivery,
+  createdAt,
+  updatedAt,
+}: OrderSummaryCardsProps) {
+  const upperStatus = status.toUpperCase();
+  const isCancelled = upperStatus === "CANCELLED";
+  const isActive = isActiveOrderStatus(status);
+  const stepIndex = getProgressStepIndex(status);
+  const statusLabel = formatStatusLabel(status);
+  const StatusIcon = getStepIcon(status);
+
+  const statusMeta = isCancelled
+    ? `Updated ${formatDateTime(updatedAt)}`
+    : stepIndex >= 0
+      ? `Step ${stepIndex + 1} of ${ORDER_PROGRESS_STEPS.length} · Updated ${formatDateTime(updatedAt)}`
+      : `Awaiting confirmation · Updated ${formatDateTime(updatedAt)}`;
+
+  const etaValue = isCancelled ? "Cancelled" : formatTime(estimatedDelivery);
+
+  const cards: SummaryCardItem[] = [
+    {
+      id: "status",
+      label: "Current status",
+      value: statusLabel,
+      meta: statusMeta,
+      icon: StatusIcon,
+      tone: "lime",
+      badge: isCancelled
+        ? { label: "Cancelled", kind: "cancelled" }
+        : isActive
+          ? { label: "Live", kind: "live" }
+          : { label: "Done", kind: "status" },
+    },
+    {
+      id: "total",
+      label: "Total paid",
+      value: formatCurrency(totalAmount, { showDecimals: true }),
+      meta: `Subtotal ${formatCurrency(subtotal)} · Delivery ${formatCurrency(deliveryFee)}`,
+      icon: ReceiptIndianRupee,
+      tone: "neutral",
+      badge: isCancelled
+        ? { label: "Cancelled", kind: "cancelled" }
+        : { label: "Paid", kind: "paid" },
+    },
+    {
+      id: "eta",
+      label: "Estimated delivery",
+      value: etaValue,
+      meta: `Placed ${formatDateTime(createdAt)}`,
+      icon: Clock,
+      tone: "forest",
+      badge: isCancelled
+        ? { label: "Stopped", kind: "cancelled" }
+        : { label: statusLabel, kind: "status" },
+    },
+  ];
+
+  return (
+    <section aria-label="Order summary">
+      <ul className="grid gap-4 md:grid-cols-3">
+        {cards.map((card) => {
+          const Icon = card.icon;
+
+          return (
+            <li
+              key={card.id}
+              className="rounded-[16px] border border-border-subtle bg-surface p-5 shadow-card sm:p-6"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "flex size-11 shrink-0 items-center justify-center rounded-[12px]",
+                    ICON_TONES[card.tone]
+                  )}
+                >
+                  <Icon className="size-5" strokeWidth={2} />
+                </span>
+                <SummaryBadge {...card.badge} />
+              </div>
+
+              <p className="mt-5 text-[13px] font-semibold text-secondary">
+                {card.label}
+              </p>
+              <p className="mt-1 break-words font-heading text-[1.6rem] font-extrabold leading-[1.12] tracking-[-0.02em] text-charcoal tabular-nums lg:text-[1.85rem]">
+                {card.value}
+              </p>
+              <p className="mt-2 text-pretty text-sm leading-relaxed text-secondary">
+                {card.meta}
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}

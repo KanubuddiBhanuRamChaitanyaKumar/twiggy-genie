@@ -30,7 +30,7 @@ import {
   type UserPreferenceMemory,
 } from "@/lib/domain/preference-memory.service";
 import { getRestaurantById } from "@/lib/domain/restaurant.service";
-import { assertDishAllowed } from "@/lib/domain/safety.service";
+import { assertDishAllowed, type SafetyProfile } from "@/lib/domain/safety.service";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { formatTimeIST } from "@/lib/format";
 import { addToCartSchema } from "@/lib/validation/schemas";
@@ -569,7 +569,11 @@ function tryParseJson(text: string): unknown {
  * Compact large tool responses before returning them to Gemini so token usage
  * stays tight and the model focuses on the highest-signal candidates.
  */
-function compactToolResultForModel(name: string, parsed: unknown): unknown {
+function compactToolResultForModel(
+  name: string,
+  parsed: unknown,
+  safetyProfile?: SafetyProfile | null
+): unknown {
   if (!parsed || typeof parsed !== "object") return parsed;
   const data = parsed as Record<string, unknown>;
 
@@ -595,25 +599,66 @@ function compactToolResultForModel(name: string, parsed: unknown): unknown {
   }
 
   if (name === "get_menu" && Array.isArray(data.dishes)) {
-    const dishes = data.dishes.slice(0, 30).map((item) => {
+    const safeRawDishes: Array<Record<string, unknown>> = [];
+    const excludedNames: string[] = [];
+
+    for (const item of data.dishes) {
       const d = item as Record<string, unknown>;
-      return {
-        id: d.id,
-        name: d.name,
-        price: d.price,
-        rating: d.rating,
-        veg_type: d.veg_type,
-        jain_friendly: d.jain_friendly,
-        spice_level: d.spice_level,
-        allergens: d.allergens,
-        prep_minutes: d.prep_minutes,
-      };
-    });
+      if (safetyProfile) {
+        const dishLike = {
+          id: String(d.id ?? ""),
+          restaurant_id: String(d.restaurant_id ?? ""),
+          name: String(d.name ?? ""),
+          veg_type: String(d.veg_type ?? "nonveg") as "veg" | "egg" | "nonveg",
+          jain_friendly: Boolean(d.jain_friendly),
+          spice_level: Number(d.spice_level ?? 0),
+          allergens: Array.isArray(d.allergens)
+            ? d.allergens.map((a) => String(a))
+            : [],
+          price: Number(d.price ?? 0),
+          prep_minutes: Number(d.prep_minutes ?? 0),
+          rating: Number(d.rating ?? 0),
+        };
+        try {
+          assertDishAllowed(dishLike, safetyProfile);
+        } catch {
+          if (dishLike.name && excludedNames.length < 8) {
+            excludedNames.push(dishLike.name);
+          }
+          continue;
+        }
+      }
+      safeRawDishes.push(d);
+    }
+
+    const dishes = safeRawDishes.slice(0, 30).map((d) => ({
+      id: d.id,
+      name: d.name,
+      price: d.price,
+      rating: d.rating,
+      veg_type: d.veg_type,
+      jain_friendly: d.jain_friendly,
+      spice_level: d.spice_level,
+      allergens: d.allergens,
+      prep_minutes: d.prep_minutes,
+    }));
+    const excludedCount = data.dishes.length - safeRawDishes.length;
     return {
       restaurant: data.restaurant,
       dishes,
-      total: data.total,
-      truncated: data.dishes.length > 30,
+      total: safeRawDishes.length,
+      truncated: safeRawDishes.length > 30,
+      ...(excludedCount > 0 && safetyProfile
+        ? {
+            excludedForSavedProfile: {
+              count: excludedCount,
+              diet: safetyProfile.diet,
+              allergens: safetyProfile.allergens,
+              examples: excludedNames,
+              note: "Automatically hidden because they conflict with the user's saved diet or excluded allergens. Explicitly inform the user that those items cannot be ordered due to their saved restriction and suggest ONLY the safe dishes listed above.",
+            },
+          }
+        : {}),
     };
   }
 
@@ -988,6 +1033,8 @@ export async function runGeminiAgent(params: {
   const [preferenceMemory] = await Promise.all([
     getUserPreferenceMemory(params.userId).catch(() => null),
   ]);
+  const safetyProfile: SafetyProfile | null =
+    preferenceMemory?.currentProfile ?? null;
   const timeContext = getTimeOfDayMealContext();
 
   const mcpServer = createMcpServer(params.userId);
@@ -1472,7 +1519,8 @@ export async function runGeminiAgent(params: {
                   : {
                       result: compactToolResultForModel(
                         call.name,
-                        cached.parsed !== null ? cached.parsed : cached.rawText
+                        cached.parsed !== null ? cached.parsed : cached.rawText,
+                        safetyProfile
                       ),
                       note: "Already fetched in this turn; reuse these results instead of repeating this call.",
                     },
@@ -1571,7 +1619,40 @@ export async function runGeminiAgent(params: {
               }
             }
             if (item.call.name === "get_menu") {
-              const extracted = extractAuthoritativeDishes(parsed);
+              const rawDishById = new Map<string, string[]>();
+              if (parsed && typeof parsed === "object" && Array.isArray((parsed as { dishes?: unknown }).dishes)) {
+                for (const raw of (parsed as { dishes: Array<Record<string, unknown>> }).dishes) {
+                  if (typeof raw?.id === "string") {
+                    rawDishById.set(
+                      raw.id,
+                      Array.isArray(raw.allergens) ? raw.allergens.map((a) => String(a)) : []
+                    );
+                  }
+                }
+              }
+              const extracted = extractAuthoritativeDishes(parsed).filter((d) => {
+                if (!safetyProfile) return true;
+                try {
+                  assertDishAllowed(
+                    {
+                      id: d.id,
+                      restaurant_id: d.restaurantId,
+                      name: d.name,
+                      veg_type: d.vegType as "veg" | "egg" | "nonveg",
+                      jain_friendly: d.jainFriendly,
+                      spice_level: d.spiceLevel,
+                      allergens: rawDishById.get(d.id) ?? [],
+                      price: d.price,
+                      prep_minutes: d.prepMinutes,
+                      rating: d.rating,
+                    },
+                    safetyProfile
+                  );
+                  return true;
+                } catch {
+                  return false;
+                }
+              });
               if (extracted.length > 0) {
                 turnDishes.push(...extracted);
                 dishMemory = mergeTurnDishes(turnDishes, recentUserText);
@@ -1637,7 +1718,8 @@ export async function runGeminiAgent(params: {
                 : {
                     result: compactToolResultForModel(
                       item.call.name,
-                      parsed !== null ? parsed : rawText || "OK"
+                      parsed !== null ? parsed : rawText || "OK",
+                      safetyProfile
                     ),
                   },
             },

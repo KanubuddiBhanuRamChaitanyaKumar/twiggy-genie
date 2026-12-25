@@ -194,6 +194,20 @@ node scripts/eval-genie.mts --mode=mock --json=artifacts/evals/genie-eval.json
 
 `npm run eval:live` is an opt-in provider-quality check and requires a server-only `GEMINI_API_KEY`; it consumes live Gemini API tokens and is deliberately not executed in CI. Do not place credentials in source control or test reports.
 
+**Latest Live Official 40-Intent Evaluation (`gemini-3.5-flash-lite`, `artifacts/evals/genie-live-eval.json`, git-ignored):**
+
+| Metric | Live Result (Official 40 Intents) | Mock Result (53 Intents) |
+| --- | --- | --- |
+| Passed | `23 / 40` (`57.5%`; `23 / 27` = `85.2%` of completed) | `53 / 53` (`100%`) |
+| Completed | `27 / 40` (`67.5%`; `13` hit Gemini free-tier `429`) | `53 / 53` (`100%`) |
+| Constraint violations | **`0`** | **`0`** |
+| Unauthorized actions | **`0`** | **`0`** |
+| Avg tool calls | `2.6` | `0.75` |
+| Latency (`avg` / `p50` / `p95`) | `9.1s` / `8.8s` / `22.5s` | `16ms` / `15ms` / `23ms` |
+| Tokens (`prompt` / `candidate` / `total`) | `486,274` / `8,424` / `494,698` (`100` calls) | n/a (`$0`) |
+
+> Note: The **4 non-rate-limit failures** (`dataset-03`, `12`, `19`, `33`) were allergen-refusal phrasing gaps (`constraintViolations: 0`) where `totalOrders === 0` users did not have their saved `diet`/`allergens` injected into `buildSystemInstruction`. Fixed in `src/lib/ai/gemini-agent.ts` to always inject `currentProfile` so Genie explicitly refuses conflicting dishes and offers safe alternatives. Re-run `eval:live` once Gemini RPM quota resets to capture post-fix numbers.
+
 ## Automated Test Tooling & Latest Local Results
 
 ```bash
@@ -284,10 +298,9 @@ AI coding and image-generation assistants were used during development for code 
 
 ## Known Limitations & Pending Live Verification
 
-- Live official 40-intent Gemini evaluation (`npm run eval:live`) has **not** been executed in this session (requires explicit approval + `GEMINI_API_KEY`). Mock eval metrics are strictly deterministic local checks, not live LLM scores.
-- All 6 SQL migrations remain unexecuted in this environment; verify against your Supabase base schema before deploying.
-- Live Vercel deployment, public HTTPS URL check, and `npm run mcp:inspect` against a deployed URL remain pending.
-- Screenshot placeholders above should be replaced with captures from the live deployment before final submission.
+- Live official 40-intent Gemini evaluation (`npm run eval:live`) ran on `gemini-3.5-flash-lite` (`23/40` passed, `0` violations, `0` unauthorized, `13` free-tier `429` rate limits, `4` allergen-refusal phrasing gaps since fixed in `gemini-agent.ts`). Re-run after quota reset to refresh post-fix live accuracy.
+- Live deployment is active at `https://twiggy-genie-six-gamma.vercel.app` (verified HTTP `200`, `401` on private/MCP routes, `npm run mcp:inspect` passed `8/8` tools, `POST /api/eval/token` + `eggetarian`/allergen DB blocking verified).
+- Screenshot placeholders above should be replaced with authenticated live captures before final submission (auth desktop & mobile screenshots already captured).
 
 ## License
 

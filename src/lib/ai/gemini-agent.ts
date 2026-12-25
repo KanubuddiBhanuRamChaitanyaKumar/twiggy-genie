@@ -402,6 +402,19 @@ function buildSystemInstruction(
     lines.push(hintParts.join(" "));
   }
 
+  if (extras?.preferenceMemory?.currentProfile) {
+    const cp = extras.preferenceMemory.currentProfile;
+    const allergenList =
+      cp.allergens.length > 0 ? cp.allergens.join(", ") : "none";
+    const budgetText =
+      cp.defaultBudget !== null && cp.defaultBudget > 0
+        ? `, default budget ₹${cp.defaultBudget}`
+        : "";
+    lines.push(
+      `User's saved safety profile (ALWAYS enforced server-side): diet=${sanitizePromptData(cp.diet, 20)}, excluded allergens=[${sanitizePromptData(allergenList, 120)}]${budgetText}. When the user asks for any dish that conflicts with their saved diet or excluded allergens, explicitly explain that you cannot order or recommend it due to their saved restriction and offer safe alternatives from the menu.`
+    );
+  }
+
   if (extras?.preferenceMemory && extras.preferenceMemory.totalOrders > 0) {
     const mem = extras.preferenceMemory;
     const favLines = mem.restaurants

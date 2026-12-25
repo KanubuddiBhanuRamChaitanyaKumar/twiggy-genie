@@ -1,6 +1,6 @@
-
 import "server-only";
 
+import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { viewCart } from "@/lib/domain/cart.service";
 import { getRestaurantById } from "@/lib/domain/restaurant.service";
@@ -15,6 +15,45 @@ import { cancelOrderSchema, placeOrderSchema } from "@/lib/validation/schemas";
 
 const DELIVERY_FEE_INR = 30;
 const CONFIRMATION_VALIDITY_MINUTES = 10;
+
+const KNOWN_PLACE_ORDER_ERRORS = [
+  "AUTHENTICATION_REQUIRED",
+  "USER_APPROVAL_REQUIRED",
+  "CONFIRMATION_NOT_FOUND",
+  "CONFIRMATION_EXPIRED",
+  "CONFIRMATION_ALREADY_USED",
+  "INVALID_CONFIRMATION_ID",
+  "CART_IS_EMPTY",
+  "RESTAURANT_CLOSED",
+  "DIET_VIOLATION",
+  "JAIN_DIET_VIOLATION",
+  "ALLERGEN_VIOLATION",
+  "PRICE_CHANGED",
+  "INVALID_DISH_PRICE",
+] as const;
+
+const KNOWN_CANCEL_ORDER_ERRORS = [
+  "AUTHENTICATION_REQUIRED",
+  "ORDER_NOT_FOUND",
+  "ORDER_NOT_CANCELLABLE",
+] as const;
+
+function extractKnownOrderError(
+  rawMessage: string,
+  knownCodes: readonly string[],
+  fallback: string
+): string {
+  for (const code of knownCodes) {
+    if (
+      rawMessage === code ||
+      rawMessage.startsWith(`${code}:`) ||
+      rawMessage.startsWith(`${code} `)
+    ) {
+      return code;
+    }
+  }
+  return fallback;
+}
 
 interface OrderPreview {
   confirmationId: string;
@@ -49,7 +88,7 @@ async function getProfile(
     .maybeSingle();
 
   if (error) {
-    throw new Error(`Profile lookup failed: ${error.message}`);
+    throw new Error("PROFILE_LOOKUP_FAILED");
   }
 
   if (!data) {
@@ -75,6 +114,11 @@ export async function previewOrder(
     throw new Error("AUTHENTICATION_REQUIRED");
   }
 
+  const parsedAddressId = z.string().uuid().safeParse(addressId);
+  if (!parsedAddressId.success) {
+    throw new Error("ADDRESS_ID_REQUIRED");
+  }
+
   const supabase = getSupabaseAdmin();
 
   const cart = await viewCart(userId);
@@ -88,12 +132,12 @@ export async function previewOrder(
     .select(
       "id, user_id, address_line, city, state, postal_code, latitude, longitude"
     )
-    .eq("id", addressId)
+    .eq("id", parsedAddressId.data)
     .eq("user_id", userId)
     .maybeSingle();
 
   if (addressError) {
-    throw new Error(`Address lookup failed: ${addressError.message}`);
+    throw new Error("ORDER_PREVIEW_FAILED");
   }
 
   if (!address) {
@@ -123,15 +167,24 @@ export async function previewOrder(
     (dish): dish is NonNullable<typeof dish> => dish !== null
   );
 
+  if (dishes.some((dish) => dish.restaurant_id !== cart.restaurantId)) {
+    throw new Error("DISH_NOT_IN_CART_RESTAURANT");
+  }
+
   const profile = await getProfile(userId);
 
   assertCartSafe(dishes, profile);
 
-  // Verify that cart prices still match the current menu.
+  // Verify that cart prices still match the current menu and remain positive.
   const items = cart.items.map((item) => {
     const dish = dishes.find((entry) => entry.id === item.dish_id);
+    const currentPrice = dish ? Number(dish.price) : NaN;
 
-    if (!dish || Number(dish.price) !== Number(item.unit_price)) {
+    if (!Number.isFinite(currentPrice) || currentPrice <= 0) {
+      throw new Error("INVALID_DISH_PRICE");
+    }
+
+    if (!dish || currentPrice !== Number(item.unit_price)) {
       throw new Error(
         `PRICE_CHANGED: Price changed for ${item.name}. Please review your cart.`
       );
@@ -141,8 +194,8 @@ export async function previewOrder(
       dishId: dish.id,
       name: dish.name,
       quantity: item.quantity,
-      unitPrice: Number(dish.price),
-      lineTotal: Number(dish.price) * item.quantity,
+      unitPrice: currentPrice,
+      lineTotal: currentPrice * item.quantity,
     };
   });
 
@@ -205,7 +258,7 @@ export async function previewOrder(
     .single();
 
   if (error) {
-    throw new Error(`Confirmation creation failed: ${error.message}`);
+    throw new Error("ORDER_PREVIEW_FAILED");
   }
 
   return {
@@ -253,11 +306,21 @@ export async function placeOrder(
   );
 
   if (error) {
-    throw new Error(`Order placement failed: ${error.message}`);
+    throw new Error(
+      extractKnownOrderError(
+        error.message,
+        KNOWN_PLACE_ORDER_ERRORS,
+        "ORDER_PLACEMENT_FAILED"
+      )
+    );
+  }
+
+  if (typeof data !== "string" || !z.string().uuid().safeParse(data).success) {
+    throw new Error("ORDER_PLACEMENT_FAILED");
   }
 
   return {
-    orderId: data as string,
+    orderId: data,
     status: "PLACED",
   };
 }
@@ -273,6 +336,11 @@ export async function trackOrder(
     throw new Error("AUTHENTICATION_REQUIRED");
   }
 
+  const parsedOrderId = z.string().uuid().safeParse(orderId);
+  if (!parsedOrderId.success) {
+    throw new Error("INVALID_ORDER_ID");
+  }
+
   const supabase = getSupabaseAdmin();
 
   const { data: order, error } = await supabase
@@ -280,12 +348,12 @@ export async function trackOrder(
     .select(
       "id, restaurant_id, status, subtotal, delivery_fee, total_amount, estimated_delivery, created_at, updated_at"
     )
-    .eq("id", orderId)
+    .eq("id", parsedOrderId.data)
     .eq("user_id", userId)
     .maybeSingle();
 
   if (error) {
-    throw new Error(`Order lookup failed: ${error.message}`);
+    throw new Error("ORDER_TRACKING_FAILED");
   }
 
   if (!order) {
@@ -295,17 +363,76 @@ export async function trackOrder(
   const { data: events, error: eventError } = await supabase
     .from("order_events")
     .select("previous_status, new_status, event_source, created_at")
-    .eq("order_id", orderId)
+    .eq("order_id", parsedOrderId.data)
     .order("created_at", { ascending: true });
 
   if (eventError) {
-    throw new Error(`Order event lookup failed: ${eventError.message}`);
+    throw new Error("ORDER_TRACKING_FAILED");
   }
 
   return {
     order,
     events: events ?? [],
   };
+}
+
+/**
+ * Retrieve line items for an order belonging to the authenticated user.
+ */
+export async function getOrderItems(
+  userId: string,
+  orderId: string
+) {
+  if (!userId) {
+    throw new Error("AUTHENTICATION_REQUIRED");
+  }
+
+  const parsedOrderId = z.string().uuid().safeParse(orderId);
+  if (!parsedOrderId.success) {
+    throw new Error("INVALID_ORDER_ID");
+  }
+
+  const supabase = getSupabaseAdmin();
+
+  const { data: order, error: ownerError } = await supabase
+    .from("orders")
+    .select("id")
+    .eq("id", parsedOrderId.data)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (ownerError) {
+    throw new Error("ORDER_ITEMS_LOOKUP_FAILED");
+  }
+
+  if (!order) {
+    throw new Error("ORDER_NOT_FOUND");
+  }
+
+  const { data: rawItems, error: itemsError } = await supabase
+    .from("order_items")
+    .select("id, dish_id, dish_name, quantity, unit_price")
+    .eq("order_id", order.id)
+    .order("created_at", { ascending: true });
+
+  if (itemsError) {
+    throw new Error("ORDER_ITEMS_LOOKUP_FAILED");
+  }
+
+  return (rawItems ?? []).map((row) => {
+    const quantity = Number(row.quantity);
+    const unitPrice = Number(row.unit_price);
+    const lineTotal = Number((quantity * unitPrice).toFixed(2));
+
+    return {
+      id: row.id,
+      dish_id: row.dish_id,
+      dish_name: row.dish_name,
+      quantity,
+      unit_price: unitPrice,
+      line_total: lineTotal,
+    };
+  });
 }
 
 /**
@@ -320,22 +447,33 @@ export async function cancelOrder(
     throw new Error("AUTHENTICATION_REQUIRED");
   }
 
+  const parsedOrderId = z.string().uuid().safeParse(orderId);
+  if (!parsedOrderId.success) {
+    throw new Error("INVALID_ORDER_ID");
+  }
+
   const supabase = getSupabaseAdmin();
 
   const { data, error } = await supabase.rpc(
     "cancel_order_atomic",
     {
       p_user_id: userId,
-      p_order_id: orderId,
+      p_order_id: parsedOrderId.data,
     }
   );
 
   if (error) {
-    throw new Error(`Order cancellation failed: ${error.message}`);
+    throw new Error(
+      extractKnownOrderError(
+        error.message,
+        KNOWN_CANCEL_ORDER_ERRORS,
+        "ORDER_CANCELLATION_FAILED"
+      )
+    );
   }
 
   return {
-    orderId,
+    orderId: parsedOrderId.data,
     status: data as string,
   };
 }
@@ -352,12 +490,11 @@ const KNOWN_CANCEL_APPROVAL_ERRORS = [
 ] as const;
 
 function mapCancelApprovalError(rawMessage: string): string {
-  for (const code of KNOWN_CANCEL_APPROVAL_ERRORS) {
-    if (rawMessage.startsWith(code) || rawMessage.includes(code)) {
-      return code;
-    }
-  }
-  return `Order cancellation failed: ${rawMessage}`;
+  return extractKnownOrderError(
+    rawMessage,
+    KNOWN_CANCEL_APPROVAL_ERRORS,
+    "ORDER_CANCELLATION_FAILED"
+  );
 }
 
 /**
@@ -430,25 +567,29 @@ export async function advanceOrderStatus(
     throw new Error("ORDER_ID_REQUIRED");
   }
 
+  const parsedOrderId = z.string().uuid().safeParse(orderId);
+  if (!parsedOrderId.success) {
+    throw new Error("INVALID_ORDER_ID");
+  }
+
   const supabase = getSupabaseAdmin();
 
   const { data, error } = await supabase.rpc(
     "advance_order_status_atomic",
     {
-      p_order_id: orderId,
+      p_order_id: parsedOrderId.data,
     }
   );
 
   if (error) {
-    throw new Error(`Order status update failed: ${error.message}`);
+    throw new Error("ORDER_STATUS_UPDATE_FAILED");
   }
 
   return {
-    orderId,
+    orderId: parsedOrderId.data,
     status: data as string,
   };
 }
-
 
 /**
  * List recent orders belonging to the authenticated user.
@@ -470,7 +611,7 @@ export async function listOrders(userId: string) {
     .limit(20);
 
   if (error) {
-    throw new Error(`Order history lookup failed: ${error.message}`);
+    throw new Error("ORDER_HISTORY_FAILED");
   }
 
   return data ?? [];

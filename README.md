@@ -10,8 +10,9 @@ A diet-aware, allergen-conscious Indian food discovery and ordering platform bui
 - **Cart & Optimistic UI:** Safe FIFO optimistic mutation queue with coalescing, rollback on errors, authoritative server reconciliation, empty-cart restaurant rebind, `MAX 50` quantity guard, and atomic restaurant cart replacement (`POST /api/cart/replace` backed by `replace_cart_atomic`).
 - **Checkout & Orders:** Explicit preview → approval → atomic order placement flow (₹30 delivery fee, ₹0 tax), preview expiration and price-change guards, order history, live tracking timeline, and eligible order cancellation.
 - **Profile & Addresses:** Save dietary restrictions, allergen exclusions, budget, default city, and delivery addresses.
-- **MCP Server (`/mcp`):** Authenticated Streamable HTTP MCP endpoint exposing 8 tools for AI agent integrations (note: there is no built-in voice/chat UI inside the web frontend).
-- **Responsive Design System:** Plus Jakarta Sans + Inter typography, Forest (`#103D2C`) / Lime (`#C9EF78`) / Cream (`#F8F7F2`) tokens, iOS safe-area support (`viewportFit: "cover"`), accessible focus styles, and mobile bottom navigation.
+- **MCP Server (`/mcp`) & Built-in Genie Drawer:** Authenticated Streamable HTTP MCP endpoint exposing 8 tools for AI agent integrations, plus the interactive `GenieDrawer` web chat with SSE streaming, collapsible tool trace, user-isolated preference memory, live order-tracking SSE, Hinglish support, browser voice input/output (with text fallback), group-order shared carts, and IST time-of-day context (optional Open-Meteo weather only when `ENABLE_WEATHER_LOOKUP=true`).
+- **Architecture Overview:** See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the system diagram, safety invariants, and layer breakdown.
+- **Dish & Restaurant Imagery:** `47/47` dedicated dish image mappings (`src/lib/dish-images.ts`) and `120/120` unique, cuisine-verified restaurant photographs (`src/lib/restaurant-images.ts`, tonal fallback for any unknown ID).
 
 ## Technology Stack
 
@@ -52,7 +53,12 @@ scripts/
   import-dataset.mjs  # Imports 120 restaurants & 3,000 dishes into Supabase
 supabase/
   migrations/
-    20261223101500_replace_cart_atomic.sql # Atomic cross-restaurant cart replacement RPC
+    20261223101500_replace_cart_atomic.sql                    # Atomic cross-restaurant cart replacement RPC
+    20261224181500_cancel_order_approvals.sql                 # Human-approval table & RPCs for MCP cancel_order
+    20261224181600_add_to_cart_atomic.sql                     # Serialized add_to_cart_atomic RPC (MAX 50)
+    20261224200000_genie_rate_limits.sql                      # Persistent per-user rate limit for /api/genie
+    20261225000000_cart_and_approval_hardening.sql            # search_path, price <= 0, expiry & lock ordering
+    20261225120000_eggetarian_eval_ratelimit_and_groups.sql   # eggetarian diet, eval IP rate limit & group orders
 dataset/extracted/twiggy_genie_v1/ # Source JSON/CSV catalog dataset
 ```
 
@@ -77,6 +83,9 @@ dataset/extracted/twiggy_genie_v1/ # Source JSON/CSV catalog dataset
    | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Client & Server | Supabase publishable (anon) key |
    | `SUPABASE_URL` | Server & Scripts | Supabase project URL for server admin client & dataset import |
    | `SUPABASE_SERVICE_ROLE_KEY` | Server & Scripts only | Service role key (never expose to client or commit) |
+   | `GEMINI_API_KEY` | Server only (optional for local UI/mock eval) | Required only for live `/api/genie` and `npm run eval:live` |
+   | `GEMINI_MODEL` | Server only (optional) | Code default in `gemini-agent.ts` is `gemini-3.5-flash-lite` (`.env.example` shows overriding with `gemini-2.5-flash`) |
+   | `ENABLE_WEATHER_LOOKUP` | Server only (optional) | Set to `true` to enable live Open-Meteo city weather in `/api/suggestions/context` (default disabled; never fabricates weather) |
 
 3. **Run the development server:**
    ```bash
@@ -86,17 +95,35 @@ dataset/extracted/twiggy_genie_v1/ # Source JSON/CSV catalog dataset
 
 ## Supabase Setup & Migration
 
-Ensure your Supabase project has the base application tables (`restaurants`, `dishes`, `profiles`, `addresses`, `carts`, `cart_items`, `order_confirmations`, `orders`) and `place_order_atomic` RPC provisioned, then apply the atomic restaurant cart replacement migration via the Supabase SQL Editor (or Supabase CLI):
+Ensure your Supabase project has the base application tables (`restaurants`, `dishes`, `profiles`, `addresses`, `carts`, `cart_items`, `order_confirmations`, `orders`, `order_events`) and `place_order_atomic` / `cancel_order_atomic` RPCs provisioned, then apply the migrations in timestamp order via the Supabase SQL Editor (or Supabase CLI):
 
-- Migration file: [`supabase/migrations/20261223101500_replace_cart_atomic.sql`](supabase/migrations/20261223101500_replace_cart_atomic.sql)
-- Defines `public.replace_cart_atomic(p_user_id uuid, p_dish_id text, p_quantity integer DEFAULT 1)` with `SECURITY DEFINER`, per-user advisory lock, diet/Jain/allergen enforcement, `INVALID_DISH_PRICE` check, confirmation expiration, and execution restricted to `service_role`.
+- [`supabase/migrations/20261223101500_replace_cart_atomic.sql`](supabase/migrations/20261223101500_replace_cart_atomic.sql) — atomic cross-restaurant cart replacement (`replace_cart_atomic`) with advisory lock, diet/Jain/allergen checks, and confirmation expiry.
+- [`supabase/migrations/20261224181500_cancel_order_approvals.sql`](supabase/migrations/20261224181500_cancel_order_approvals.sql) — `order_cancellation_approvals` table and `approve_order_cancellation` / `cancel_order_with_approval_atomic` RPCs.
+- [`supabase/migrations/20261224181600_add_to_cart_atomic.sql`](supabase/migrations/20261224181600_add_to_cart_atomic.sql) — serialized `add_to_cart_atomic` RPC enforcing `MAX 50` and safety rules.
+- [`supabase/migrations/20261224200000_genie_rate_limits.sql`](supabase/migrations/20261224200000_genie_rate_limits.sql) — persistent per-user rate limiting for `/api/genie` (`consume_genie_rate_limit`).
+- [`supabase/migrations/20261225000000_cart_and_approval_hardening.sql`](supabase/migrations/20261225000000_cart_and_approval_hardening.sql) — pins `search_path = public, pg_temp`, rejects `price <= 0`, expires unconsumed confirmations on `add_to_cart_atomic`, allowlists cancellable statuses, and aligns row lock ordering.
+- [`supabase/migrations/20261225120000_eggetarian_eval_ratelimit_and_groups.sql`](supabase/migrations/20261225120000_eggetarian_eval_ratelimit_and_groups.sql) — extends `profiles_diet_check` and cart RPCs for `'eggetarian'` (allows `veg` + `egg`, rejects `nonveg`), adds persistent IP-keyed `eval_token_rate_limits` + `consume_eval_token_rate_limit(text)` RPC, and creates `group_orders` + `group_order_items` tables (RLS, `service_role` only).
 
-To verify the function exists with restricted permissions in Supabase SQL Editor:
+> **Note:** None of the 6 migrations have been executed automatically against a live Supabase instance from this environment. Review and run them in timestamp order in your Supabase SQL Editor before live `eggetarian`, group-order, or persistent eval rate-limit traffic.
+
+Post-migration verification SQL:
 ```sql
 SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args, p.prosecdef
 FROM pg_proc p
 JOIN pg_namespace n ON n.oid = p.pronamespace
-WHERE n.nspname = 'public' AND p.proname = 'replace_cart_atomic';
+WHERE n.nspname = 'public'
+  AND p.proname IN (
+    'replace_cart_atomic',
+    'add_to_cart_atomic',
+    'consume_genie_rate_limit',
+    'consume_eval_token_rate_limit',
+    'approve_order_cancellation',
+    'cancel_order_with_approval_atomic'
+  );
+
+SELECT table_name FROM information_schema.tables
+WHERE table_schema = 'public'
+  AND table_name IN ('eval_token_rate_limits', 'group_orders', 'group_order_items');
 ```
 
 ## Dataset Import
@@ -132,7 +159,7 @@ The script validates counts (`120` restaurants, `3,000` dishes) and restaurant f
 | `track_order` | Track an order belonging to the authenticated user |
 | `cancel_order` | Cancel an eligible order belonging to the authenticated user |
 
-> **Human Approval Requirement:** `place_order` cannot independently approve an order. The user must explicitly approve the order preview inside Twiggy Genie's web UI (`POST /api/orders/approve`) before calling `place_order`; unapproved confirmations are rejected atomically by PostgreSQL with `USER_APPROVAL_REQUIRED`.
+> **Human Approval Requirement:** `place_order` and `cancel_order` cannot independently self-approve. Users must explicitly approve actions inside Twiggy Genie's web UI (`POST /api/orders/approve` and `POST /api/orders/[orderId]/cancel/approve`) before calling the corresponding MCP tools; unapproved requests fail closed in PostgreSQL (`USER_APPROVAL_REQUIRED`).
 
 ## Available Scripts
 
@@ -165,18 +192,43 @@ npm run eval:mock
 node scripts/eval-genie.mts --mode=mock --json=artifacts/evals/genie-eval.json
 ```
 
-`npm run eval:live` is an opt-in provider-quality check and requires a server-only `GEMINI_API_KEY`; it is deliberately not executed in CI. Do not place credentials in source control or test reports.
+`npm run eval:live` is an opt-in provider-quality check and requires a server-only `GEMINI_API_KEY`; it consumes live Gemini API tokens and is deliberately not executed in CI. Do not place credentials in source control or test reports.
 
-## Automated Test Tooling
+## Automated Test Tooling & Latest Local Results
 
 ```bash
-npm run test:unit  # Vitest: deterministic conversation guards and safety rules
-npm run test:mcp   # Node test: MCP protocol, security, schema and concurrency regressions
-npm run eval:mock  # 53-intent agent/MCP evaluation with no external side effects
-npm run build && npm run test:e2e  # Playwright: unauthenticated desktop and mobile auth-entry smoke tests
+npm run test:unit  # Vitest: 11/11 files, 63/63 passed
+npm run test:mcp   # Node test: 12/12 passed
+npm run eval:mock  # 53/53 passed (40 dataset + 13 extended, 0 violations, avgToolCalls: 0.75)
+npx tsc --noEmit   # 0 errors
+npx eslint src scripts tests vitest.config.mts playwright.config.ts  # 0 errors, 2 pre-existing <img> warnings in AuthScreen.tsx
+TWIGGY_NEXT_DIST_DIR=.next-final-qa npm run build && npm run test:e2e  # Playwright: 4/4 passed (chromium + mobile-chrome)
 ```
 
-The Playwright smoke test only opens the authentication screen and switches between login and sign-up views. It never submits credentials, adds to a cart, places an order, or cancels an order. CI builds before starting the app, runs Chromium for desktop and mobile emulation, and uploads the report without using repository secrets.
+### Evaluation Token Endpoint (`POST /api/eval/token`)
+
+Creates a fresh, isolated Supabase Auth evaluation user with the requested profile (`veg`, `jain`, `eggetarian`, or `nonveg`, supported dataset allergens/city, positive finite budget ≤ ₹100,000) and returns a real short-lived Supabase Auth Bearer JWT (~1 hour expiry, zero cookies, no reusable static token) compatible with `/mcp`.
+
+```powershell
+$body = @{
+  profile = @{
+    diet = "veg"
+    allergens = @()
+    city = "Hyderabad"
+    budget = 500
+  }
+} | ConvertTo-Json -Depth 3
+
+$tokenRes = Invoke-RestMethod -Method Post -Uri "https://<your-deployment>/api/eval/token" -ContentType "application/json" -Body $body
+$env:MCP_INSPECTOR_URL = "https://<your-deployment>/mcp"
+$env:MCP_INSPECTOR_BEARER_TOKEN = $tokenRes.token
+npm run mcp:inspect
+Remove-Item Env:MCP_INSPECTOR_BEARER_TOKEN
+```
+
+> Note: Persistent rate limiting via `consume_eval_token_rate_limit` (requires migration `20261225120000`), storing only a SHA-256 hash prefix of the client IP (never raw IPs). Falls back to bounded in-memory limiting (`10/min`, `60/hr`) only if the RPC is not yet installed (`PGRST202`/`42883`), and fails closed with HTTP `503` on unexpected DB errors. Handles `on_auth_user_created` trigger rows idempotently (`insert` first; on `23505`, updates strictly the brand-new UUID minted by `createUser`). Use strictly for automated test/evaluation users.
+
+The Playwright suite (`tests/e2e/auth-entry.spec.ts` and `tests/e2e/cart-replace-and-preview.spec.ts`) uses mocked API responses only. It never submits real credentials, triggers live Gemini calls, or places/cancels real orders. CI builds before starting the app, runs Chromium for desktop and mobile emulation, and uploads the report without using repository secrets.
 
 When a local Twiggy Genie server is already running, point the suite at it instead of asking Playwright to start a second server:
 
@@ -206,6 +258,36 @@ The command rejects URLs with embedded credentials or query data and never echoe
 - _Cart & Checkout Preview_ — placeholder
 - _Orders & Tracking_ — placeholder
 - _Profile & Addresses_ — placeholder
+
+## Vercel Deployment
+
+1. Import the GitHub repository into Vercel (Node.js runtime — Next.js App Router defaults).
+2. Configure the environment variables listed in `.env.example` (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and optionally `GEMINI_API_KEY` / `GEMINI_MODEL`).
+3. Ensure all 6 Supabase migrations in `supabase/migrations/` have been applied in timestamp order before live traffic.
+4. After deployment, run `npm run mcp:inspect` with a short-lived test user Bearer token and perform an incognito web walkthrough.
+
+## AI Usage Disclosure
+
+AI coding and image-generation assistants were used during development for code hardening, automated regression tests, documentation drafting, and editorial food-image asset creation. All database migrations, safety constraints, MCP authentication checks, and visual image-to-cuisine mappings were reviewed and validated deterministically prior to integration. Live LLM calls (`POST /api/genie`, `npm run eval:live`) use Gemini strictly server-side with human-approval boundaries enforced in PostgreSQL.
+
+## Good-to-Have & Bonus Features
+
+| Feature | Implementation | Live Requirement |
+| --- | --- | --- |
+| **G1: Streaming & tool trace** | `POST /api/genie` SSE (`status`, `tool`, `delta`, `done`, `error`), Stop button, collapsible activity trace in `GenieDrawer` | Ready locally; live Gemini streaming pending key |
+| **G2: Preference memory** | `GET /api/profile/memory` + `preference-memory.service.ts`; injected read-only into Genie with current diet/allergens overriding history | Requires Supabase order history |
+| **G3: Live order tracking SSE** | `GET /api/orders/[orderId]/stream` + `EventSource` status pill in `GenieDrawer` (owner-scoped, 55s serverless reconnect cap) | Requires live Supabase order rows |
+| **Bonus A: Voice ordering** | Web Speech API mic input & optional `speechSynthesis` toggle in `GenieDrawer` (text fallback; explicit approval preserved) | Browser mic support / HTTPS for mobile |
+| **Bonus B: Hinglish** | `parseHinglishHints` + `isHinglishRequest` in `reference-guards.ts` + agent prompt guidance (budget/qty/allergen/mild/swap) | Live LLM phrasing pending Gemini run |
+| **Bonus C: Group orders** | `/api/group-orders/*`, `group-order.service.ts`, inline panel in `GenieDrawer` (share code, participant safety checks, owner-only submit) | Requires migration `20261225120000` |
+| **Bonus D: Time & weather** | `GET /api/suggestions/context` — `Asia/Kolkata` meal periods; Open-Meteo weather opt-in via `ENABLE_WEATHER_LOOKUP=true` (never fabricated) | Weather off by default |
+
+## Known Limitations & Pending Live Verification
+
+- Live official 40-intent Gemini evaluation (`npm run eval:live`) has **not** been executed in this session (requires explicit approval + `GEMINI_API_KEY`). Mock eval metrics are strictly deterministic local checks, not live LLM scores.
+- All 6 SQL migrations remain unexecuted in this environment; verify against your Supabase base schema before deploying.
+- Live Vercel deployment, public HTTPS URL check, and `npm run mcp:inspect` against a deployed URL remain pending.
+- Screenshot placeholders above should be replaced with captures from the live deployment before final submission.
 
 ## License
 

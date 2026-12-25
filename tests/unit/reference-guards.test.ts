@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildOutOfRangeOrdinalReply,
   isGenericPronounAddRequest,
+  isHungerDiscoveryRequest,
   normalizeGeminiContents,
   resolveDishMention,
 } from "@/lib/ai/reference-guards";
@@ -70,6 +71,12 @@ describe("conversation reference guards", () => {
         dishes: [],
       })
     ).toContain("There isn't a #2 option");
+  });
+
+  it("does not trigger hunger discovery on negated hunger statements", () => {
+    expect(isHungerDiscoveryRequest("I'm starving")).toBe(true);
+    expect(isHungerDiscoveryRequest("I'm not hungry, cancel my order")).toBe(false);
+    expect(isHungerDiscoveryRequest("not starving anymore")).toBe(false);
   });
 
   it("merges consecutive provider turns without losing their parts", () => {

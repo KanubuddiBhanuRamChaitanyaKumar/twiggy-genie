@@ -43,9 +43,30 @@ export async function POST(
     const message =
       error instanceof Error ? error.message : "ORDER_CANCELLATION_FAILED";
 
+    if (message === "AUTHENTICATION_REQUIRED") {
+      return NextResponse.json(
+        { success: false, error: "AUTHENTICATION_REQUIRED" },
+        { status: 401 }
+      );
+    }
+
+    if (message === "ORDER_NOT_FOUND") {
+      return NextResponse.json(
+        { success: false, error: "ORDER_NOT_FOUND" },
+        { status: 404 }
+      );
+    }
+
+    if (message === "ORDER_NOT_CANCELLABLE" || message === "INVALID_ORDER_ID") {
+      return NextResponse.json(
+        { success: false, error: message },
+        { status: 400 }
+      );
+    }
+
     return NextResponse.json(
-      { success: false, error: message },
-      { status: 400 }
+      { success: false, error: "ORDER_CANCELLATION_FAILED" },
+      { status: 500 }
     );
   }
 }

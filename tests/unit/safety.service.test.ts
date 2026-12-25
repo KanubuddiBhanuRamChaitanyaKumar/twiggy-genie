@@ -24,12 +24,15 @@ describe("order safety constraints", () => {
     expect(() =>
       assertDishAllowed(chickenDish, { diet: "veg", allergens: [] })
     ).toThrow(SafetyViolationError);
+    expect(() =>
+      assertDishAllowed(chickenDish, { diet: "veg", allergens: [] })
+    ).toThrow(/^SafetyViolationError:|^DIET_VIOLATION:|DIET_VIOLATION:/);
   });
 
   it("rejects a dish that includes a declared allergen", () => {
     expect(() =>
       assertDishAllowed(chickenDish, { diet: "any", allergens: ["dairy"] })
-    ).toThrow(/restricted allergen/i);
+    ).toThrow(/ALLERGEN_VIOLATION:.*restricted allergen/i);
   });
 
   it("requires explicit confirmation above the hard ₹2,000 limit", () => {

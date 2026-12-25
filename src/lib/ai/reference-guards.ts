@@ -217,9 +217,109 @@ export function isHungerDiscoveryRequest(text: string): boolean {
 
   if (!normalized) return false;
 
-  return /\b(i'?m starving|starving|so hungry|really hungry|super hungry|very hungry|hungry|feed me|need food|want food|need dinner|need lunch|need breakfast|what'?s good to eat|help me pick food)\b/.test(
+  if (/\b(not|n't|aint|no longer)\s+(hungry|starving)\b/.test(normalized)) {
+    return false;
+  }
+
+  return /\b(i'?m starving|starving|so hungry|really hungry|super hungry|very hungry|hungry|feed me|need food|want food|need dinner|need lunch|need breakfast|what'?s good to eat|help me pick food|bhookh|bhook|khana chahiye)\b/.test(
     normalized
   );
+}
+
+/**
+ * Detects Hindi-English code-mixed (Hinglish) ordering requests such as:
+ * "Bhai, ₹300 ke andar spicy veg food chahiye", "Peanuts nahi hona chahiye",
+ * "Isko do kar do", "Paneer ko less spicy dish se swap karo".
+ */
+export function isHinglishRequest(text: string): boolean {
+  const lower = text.toLowerCase();
+  return /\b(bhai|yaar|chahiye|nahi|mat|hona|kar do|kardo|isko|isse|usko|andar|zyada|kam|theek|accha|achha|bhookh|bhook|khana|swad|dikhana|dikhao|swap karo|hatao|hatado|rakho|le lo|de do)\b/.test(
+    lower
+  );
+}
+
+export interface HinglishParsedHints {
+  detected: boolean;
+  maxBudget: number | null;
+  requestedQuantity: number | null;
+  excludedAllergens: string[];
+  wantsLessSpicy: boolean;
+  wantsSwap: boolean;
+  isFollowUpEdit: boolean;
+}
+
+const HINGLISH_NUMBER_WORDS: Record<string, number> = {
+  ek: 1,
+  do: 2,
+  teen: 3,
+  char: 4,
+  chaar: 4,
+  paanch: 5,
+  panch: 5,
+};
+
+/**
+ * Extracts deterministic safety/edit hints from Hinglish queries without ever
+ * weakening backend validation or human-approval boundaries.
+ */
+export function parseHinglishHints(text: string): HinglishParsedHints {
+  const lower = text.toLowerCase();
+  const detected = isHinglishRequest(lower);
+
+  let maxBudget: number | null = null;
+  const budgetMatch =
+    lower.match(/(?:₹|rs\.?|inr)?\s*(\d{2,5})\s*(?:ke andar|ke neeche|ke niche|tak|se kam|under|max)/i) ??
+    lower.match(/(?:under|below|andar)\s*(?:₹|rs\.?|inr)?\s*(\d{2,5})\b/i);
+  if (budgetMatch) {
+    const num = Number(budgetMatch[1]);
+    if (Number.isFinite(num) && num > 0) maxBudget = num;
+  }
+
+  let requestedQuantity: number | null = null;
+  const qtyNumMatch = lower.match(/\b(?:isko|isse|usko|qty|quantity)?\s*(\d{1,2})\s*(?:kar do|kardo|chahiye|pieces?)\b/i);
+  if (qtyNumMatch) {
+    const q = Number(qtyNumMatch[1]);
+    if (q >= 1 && q <= 50) requestedQuantity = q;
+  } else {
+    for (const [word, val] of Object.entries(HINGLISH_NUMBER_WORDS)) {
+      if (new RegExp(`\\b${word}\\s+(?:kar do|kardo|plate|plates|piece|pieces)\\b`, "i").test(lower)) {
+        requestedQuantity = val;
+        break;
+      }
+    }
+  }
+
+  const excludedAllergens: string[] = [];
+  const allergenPatterns: Array<[string, RegExp]> = [
+    ["peanut", /\bpeanuts?\b.*\b(nahi|mat|na|without|avoid|no)\b|\b(no|without|bina)\b.*\bpeanuts?\b/i],
+    ["dairy", /\b(dairy|milk|doodh|paneer nahi)\b.*\b(nahi|mat|na|avoid|no)\b|\b(no|without|bina)\b.*\b(dairy|milk)\b/i],
+    ["egg", /\b(egg|eggs|anda|ande)\b.*\b(nahi|mat|na|avoid|no)\b|\b(no|without|bina)\b.*\b(egg|eggs|anda)\b/i],
+    ["gluten", /\bgluten\b.*\b(nahi|mat|na|avoid|no)\b|\b(no|without|bina)\b.*\bgluten\b/i],
+    ["shellfish", /\b(shellfish|prawn|prawns|shrimp|jhinga)\b.*\b(nahi|mat|na|avoid|no)\b|\b(no|without|bina)\b.*\b(shellfish|prawn)\b/i],
+    ["soy", /\bsoy\b.*\b(nahi|mat|na|avoid|no)\b|\b(no|without|bina)\b.*\bsoy\b/i],
+    ["tree_nut", /\b(tree[_\s]?nuts?|almonds?|cashews?|badam|kaju)\b.*\b(nahi|mat|na|avoid|no)\b|\b(no|without|bina)\b.*\b(tree[_\s]?nuts?|almonds?|cashews?)\b/i],
+  ];
+  for (const [code, re] of allergenPatterns) {
+    if (re.test(lower)) excludedAllergens.push(code);
+  }
+
+  const wantsLessSpicy = /\b(less spicy|kam teekha|kam spicy|mild|zyada teekha nahi|spicy nahi)\b/i.test(lower);
+  const wantsSwap = /\b(swap|replace|badal do|badaldo|ke badle)\b/i.test(lower);
+  const isFollowUpEdit =
+    wantsSwap ||
+    wantsLessSpicy ||
+    requestedQuantity !== null ||
+    /\b(isko|isse|usko|hatao|hatado)\b/i.test(lower);
+
+  return {
+    detected,
+    maxBudget,
+    requestedQuantity,
+    excludedAllergens,
+    wantsLessSpicy,
+    wantsSwap,
+    isFollowUpEdit,
+  };
 }
 
 /**

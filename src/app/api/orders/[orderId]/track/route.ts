@@ -1,8 +1,8 @@
 
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { requireUser } from "@/lib/domain/auth.service";
-import { trackOrder } from "@/lib/domain/order.service";
-import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import { getOrderItems, trackOrder } from "@/lib/domain/order.service";
 
 interface RouteContext {
   params: Promise<{ orderId: string }>;
@@ -16,36 +16,16 @@ export async function GET(
     const user = await requireUser();
     const { orderId } = await context.params;
 
-    const result = await trackOrder(user.id, orderId);
-
-    const supabase = getSupabaseAdmin();
-    const { data: rawItems, error: itemsError } = await supabase
-      .from("order_items")
-      .select("id, dish_id, dish_name, quantity, unit_price")
-      .eq("order_id", result.order.id)
-      .order("created_at", { ascending: true });
-
-    if (itemsError) {
+    const idCheck = z.string().uuid().safeParse(orderId);
+    if (!idCheck.success) {
       return NextResponse.json(
-        { success: false, error: "ORDER_ITEMS_LOOKUP_FAILED" },
-        { status: 500 }
+        { success: false, error: "INVALID_ORDER_ID" },
+        { status: 400 }
       );
     }
 
-    const items = (rawItems ?? []).map((row) => {
-      const quantity = Number(row.quantity);
-      const unitPrice = Number(row.unit_price);
-      const lineTotal = Number((quantity * unitPrice).toFixed(2));
-
-      return {
-        id: row.id,
-        dish_id: row.dish_id,
-        dish_name: row.dish_name,
-        quantity,
-        unit_price: unitPrice,
-        line_total: lineTotal,
-      };
-    });
+    const result = await trackOrder(user.id, idCheck.data);
+    const items = await getOrderItems(user.id, result.order.id);
 
     return NextResponse.json({
       success: true,
@@ -56,9 +36,35 @@ export async function GET(
     const message =
       error instanceof Error ? error.message : "ORDER_TRACKING_FAILED";
 
+    if (message === "AUTHENTICATION_REQUIRED") {
+      return NextResponse.json(
+        { success: false, error: "AUTHENTICATION_REQUIRED" },
+        { status: 401 }
+      );
+    }
+
+    if (message === "ORDER_NOT_FOUND") {
+      return NextResponse.json(
+        { success: false, error: "ORDER_NOT_FOUND" },
+        { status: 404 }
+      );
+    }
+
+    if (message === "INVALID_ORDER_ID") {
+      return NextResponse.json(
+        { success: false, error: "INVALID_ORDER_ID" },
+        { status: 400 }
+      );
+    }
+
+    const safeError =
+      message === "ORDER_ITEMS_LOOKUP_FAILED"
+        ? "ORDER_ITEMS_LOOKUP_FAILED"
+        : "ORDER_TRACKING_FAILED";
+
     return NextResponse.json(
-      { success: false, error: message },
-      { status: 400 }
+      { success: false, error: safeError },
+      { status: 500 }
     );
   }
 }

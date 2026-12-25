@@ -20,10 +20,10 @@ export function getBaseDishName(dishName: string): string {
 }
 
 /**
- * Centralized mapping from normalized lowercase base dish names to verified local
- * photographs. All 46/46 base dishes are mapped (32 dedicated 480x480 dish images
- * and 14 reused local cuisine/restaurant banners pending quota reset for
- * dedicated replacements).
+ * Centralized mapping from normalized lowercase base dish names to verified,
+ * dedicated local dish photographs. Dishes without an exact verified photo are
+ * deliberately left unmapped so the UI uses its existing no-photo fallback
+ * instead of showing a misleading generic cuisine banner.
  */
 export const DISH_IMAGE_MAP: Readonly<Record<string, DishImageEntry>> = {
   "aloo paratha": {
@@ -90,9 +90,25 @@ export const DISH_IMAGE_MAP: Readonly<Record<string, DishImageEntry>> = {
     src: "/images/dishes/grilled-chicken-bowl.jpg",
     alt: "Healthy Grilled Chicken Bowl with charred sliced chicken, quinoa, vegetables, and mint dressing",
   },
+  "gulab jamun": {
+    src: "/images/dishes/gulab-jamun.jpg",
+    alt: "Warm golden-brown Gulab Jamun soaked in cardamom-saffron sugar syrup with slivered pistachios and rose petals in a hammered copper bowl",
+  },
+  "hyderabadi chicken biryani": {
+    src: "/images/dishes/hyderabadi-chicken-biryani.jpg",
+    alt: "Steaming Hyderabadi Chicken Biryani with saffron basmati rice, spiced chicken, caramelized onions, and mint in a copper handi beside raita",
+  },
+  "idli sambar": {
+    src: "/images/dishes/idli-sambar.jpg",
+    alt: "Three fluffy steamed Idli rice cakes on a banana leaf with steaming vegetable sambar and tempered coconut chutney",
+  },
   "jeera rice": {
     src: "/images/dishes/jeera-rice.jpg",
     alt: "Fluffy long-grain basmati Jeera Rice tempered with roasted cumin seeds and coriander",
+  },
+  "kadai paneer": {
+    src: "/images/dishes/kadai-paneer.jpg",
+    alt: "Golden seared Kadai Paneer tossed with bell peppers, caramelized onions, ginger juliennes, and coriander in a hammered copper kadai",
   },
   "kung pao chicken": {
     src: "/images/dishes/kung-pao-chicken.jpg",
@@ -102,6 +118,14 @@ export const DISH_IMAGE_MAP: Readonly<Record<string, DishImageEntry>> = {
     src: "/images/dishes/lemon-rice.jpg",
     alt: "Golden South Indian Lemon Rice tempered with mustard seeds, peanuts, curry leaves, and lime",
   },
+  "masala dosa": {
+    src: "/images/dishes/masala-dosa.jpg",
+    alt: "Crispy golden Masala Dosa filled with spiced potato masala on a banana leaf with sambar, coconut chutney, and tomato chutney",
+  },
+  "medu vada": {
+    src: "/images/dishes/medu-vada.jpg",
+    alt: "Three crispy golden-brown Medu Vada lentil fritters on a banana leaf with drumstick sambar and tempered coconut chutney",
+  },
   "millet khichdi": {
     src: "/images/dishes/millet-khichdi.jpg",
     alt: "Wholesome golden Millet Khichdi with moong dal, carrots, peas, ghee, and cumin tempering",
@@ -110,9 +134,25 @@ export const DISH_IMAGE_MAP: Readonly<Record<string, DishImageEntry>> = {
     src: "/images/dishes/mutton-biryani.jpg",
     alt: "Aromatic Mutton Biryani with slow-braised mutton pieces, saffron rice, and caramelized onions",
   },
+  "mysore masala dosa": {
+    src: "/images/dishes/mysore-masala-dosa.jpg",
+    alt: "Crispy Mysore Masala Dosa lined with spicy red garlic chutney and filled with potato masala on a banana leaf with sambar and coconut chutney",
+  },
   "paneer biryani": {
     src: "/images/dishes/paneer-biryani.jpg",
     alt: "Fragrant Paneer Biryani with seared paneer cubes, saffron rice, cashews, and mint beside raita",
+  },
+  "paneer butter masala": {
+    src: "/images/dishes/paneer-butter-masala.jpg",
+    alt: "Rich velvety Paneer Butter Masala with golden paneer cubes, cream swirl, kasuri methi, and coriander in a hammered copper handi",
+  },
+  "paneer tikka salad": {
+    src: "/images/dishes/paneer-tikka-salad.jpg",
+    alt: "Char-grilled Paneer Tikka Salad over mixed greens, cherry tomatoes, cucumber ribbons, red onion, pomegranate seeds, and mint-yogurt dressing",
+  },
+  "pani puri": {
+    src: "/images/dishes/pani-puri.jpg",
+    alt: "Crisp golden Pani Puri filled with spiced potato and chickpeas alongside green mint pani, sweet tamarind chutney, and chopped red onions",
   },
   "pav bhaji": {
     src: "/images/dishes/pav-bhaji.jpg",
@@ -121,6 +161,14 @@ export const DISH_IMAGE_MAP: Readonly<Record<string, DishImageEntry>> = {
   "peanut chikki": {
     src: "/images/dishes/peanut-chikki.jpg",
     alt: "Golden brittle squares of roasted Peanut Chikki set in caramelized jaggery syrup",
+  },
+  "prawn curry": {
+    src: "/images/dishes/prawn-curry.jpg",
+    alt: "Spiced coastal Prawn Curry with succulent prawns simmered in a rich tomato-red gravy garnished with fresh coriander in a hammered copper bowl",
+  },
+  "quinoa salad": {
+    src: "/images/dishes/quinoa-salad.jpg",
+    alt: "Fresh Quinoa Salad tossed with cherry tomatoes, diced cucumber, red and yellow bell peppers, and herbs in a matte dark bowl",
   },
   "rasmalai": {
     src: "/images/dishes/rasmalai.jpg",
@@ -150,87 +198,28 @@ export const DISH_IMAGE_MAP: Readonly<Record<string, DishImageEntry>> = {
     src: "/images/dishes/veg-dum-biryani.jpg",
     alt: "Vegetarian Hyderabadi Veg Dum Biryani with saffron basmati rice, mixed vegetables, cashews, and fried onions beside raita",
   },
+  "veg hakka noodles": {
+    src: "/images/dishes/veg-hakka-noodles.jpg",
+    alt: "Stir-fried Veg Hakka Noodles tossed with julienned carrots, green bell peppers, cabbage, and spring onions",
+  },
+  "veg manchurian": {
+    src: "/images/dishes/veg-manchurian.jpg",
+    alt: "Glossy Veg Manchurian vegetable dumplings simmered in a savory dark chilli-garlic sauce garnished with chopped spring onions",
+  },
+  "veg thali": {
+    src: "/images/dishes/veg-thali.jpg",
+    alt: "North Indian Veg Thali on a stainless steel plate with soft chapati, steamed rice, dal, sabzi, raita, kachumber salad, and gulab jamun",
+  },
   "veg thali (coastal)": {
     src: "/images/dishes/veg-thali-coastal.jpg",
     alt: "South Indian Coastal Vegetarian Thali served on a banana leaf with steamed rice, sambar, avial, rasam, curd, thoran, papads, and pickle",
-  },
-  "masala dosa": {
-    src: "/images/discover/cuisines/south-indian.jpg",
-    alt: "Crispy golden Masala Dosa with coconut chutney, tomato chutney, and sambar on a banana leaf",
-    objectPosition: "50% 50%",
-  },
-  "mysore masala dosa": {
-    src: "/images/discover/cuisines/south-indian.jpg",
-    alt: "Golden Mysore Masala Dosa served with red chutney, coconut chutney, and sambar",
-    objectPosition: "50% 50%",
-  },
-  "idli sambar": {
-    src: "/images/restaurants/south-indian-2.jpg",
-    alt: "Steamed fluffy white idlis served with aromatic sambar and chutneys on a banana leaf",
-    objectPosition: "30% 50%",
-  },
-  "medu vada": {
-    src: "/images/restaurants/south-indian-2.jpg",
-    alt: "Golden crispy medu vadas served with sambar and coconut chutney on a banana leaf",
-    objectPosition: "62% 55%",
-  },
-  "paneer butter masala": {
-    src: "/images/discover/cuisines/north-indian.jpg",
-    alt: "Creamy Paneer Butter Masala in a hammered copper kadai with garlic naan",
-    objectPosition: "28% 48%",
-  },
-  "kadai paneer": {
-    src: "/images/discover/cuisines/north-indian.jpg",
-    alt: "Spiced Kadai Paneer served in a copper handi with fresh coriander",
-    objectPosition: "28% 48%",
-  },
-  "hyderabadi chicken biryani": {
-    src: "/images/discover/cuisines/biryani.jpg",
-    alt: "Aromatic Hyderabadi Chicken Biryani with saffron rice, fried onions, mint, and raita",
-    objectPosition: "38% 52%",
-  },
-  "veg hakka noodles": {
-    src: "/images/discover/cuisines/chinese.jpg",
-    alt: "Wok-tossed Veg Hakka Noodles with crisp bell peppers and spring onions",
-    objectPosition: "28% 54%",
-  },
-  "veg manchurian": {
-    src: "/images/restaurants/chinese-2.jpg",
-    alt: "Crispy Veg Manchurian glazed in dark garlic sauce with spring onions and sesame",
-    objectPosition: "100% 0%",
-    scale: 1.22,
-    transformOrigin: "100% 15%",
-  },
-  "pani puri": {
-    src: "/images/discover/cuisines/street-food.jpg",
-    alt: "Stuffed crispy puris topped with chutneys, sev, and pomegranate alongside tamarind and mint sauces",
-    objectPosition: "50% 50%",
-  },
-  "quinoa salad": {
-    src: "/images/discover/cuisines/healthy.jpg",
-    alt: "Fresh quinoa bowl with avocado, cucumber, cherry tomatoes, chickpeas, greens, and mint dressing",
-    objectPosition: "50% 50%",
-  },
-  "paneer tikka salad": {
-    src: "/images/discover/cuisines/healthy.jpg",
-    alt: "Charred paneer tikka cubes over quinoa, roasted chickpeas, cucumber, and fresh herb dressing",
-    objectPosition: "32% 62%",
-  },
-  "prawn curry": {
-    src: "/images/discover/cuisines/seafood.jpg",
-    alt: "Coastal prawn curry simmered with curry leaves in a terracotta pot beside steamed rice",
-    objectPosition: "52% 52%",
-  },
-  "gulab jamun": {
-    src: "/images/discover/cuisines/desserts.jpg",
-    alt: "Warm golden gulab jamun soaked in saffron syrup topped with crushed pistachios and rose petals",
-    objectPosition: "50% 50%",
   },
 };
 
 /**
  * Resolves a dish name (including `(Combo)`, `(Large)`, `(Regular)`, `(Special)`
- * variants) to its verified local photograph, or null when no accurate photo exists yet.
+ * variants) to its verified dedicated local photograph, or null when no exact
+ * photo exists yet.
  */
 export function getDishImage(dishName: string | null | undefined): DishImageEntry | null {
   if (!dishName) {

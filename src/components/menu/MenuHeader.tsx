@@ -14,7 +14,10 @@ import {
 import { Badge, Button, cn } from "@/components/ui";
 import { getAllergenMeta, getCuisineTheme } from "@/lib/catalog-meta";
 import { formatPriceBand, formatRating } from "@/lib/format";
-import { getRestaurantImage } from "@/lib/restaurant-images";
+import {
+  getRestaurantImage,
+  getRestaurantImageAlt,
+} from "@/lib/restaurant-images";
 import type { Restaurant } from "@/types/catalog";
 
 export interface MenuHeaderProps {
@@ -27,6 +30,7 @@ export interface MenuHeaderProps {
 
 const DIET_SUMMARY_LABEL: Record<string, string> = {
   veg: "Vegetarian filter active",
+  eggetarian: "Eggetarian filter active",
   nonveg: "Non-veg filter active",
   jain: "Jain filter active",
 };
@@ -83,7 +87,7 @@ export function MenuHeader({
                 <Image
                   key={restaurantImage}
                   src={restaurantImage}
-                  alt={`${restaurant.name} — ${restaurant.cuisine} cuisine`}
+                  alt={getRestaurantImageAlt(restaurant)}
                   fill
                   priority
                   sizes="(max-width: 639px) 100vw, (max-width: 1023px) 220px, 280px"

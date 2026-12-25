@@ -16,14 +16,16 @@ export async function GET(
   try {
     const { restaurantId } = await context.params;
     const { searchParams } = new URL(request.url);
+    const maxPriceRaw = searchParams.get("maxPrice");
 
     const rawFilters = {
       restaurantId,
       diet: searchParams.get("diet") || undefined,
       allergens: searchParams.getAll("allergen"),
-      maxPrice: searchParams.has("maxPrice")
-        ? Number(searchParams.get("maxPrice"))
-        : undefined,
+      maxPrice:
+        maxPriceRaw !== null && maxPriceRaw.trim() !== ""
+          ? Number(maxPriceRaw)
+          : undefined,
       jainFriendlyOnly:
         searchParams.get("jainFriendlyOnly") === "true",
     };
@@ -36,18 +38,35 @@ export async function GET(
       ...result,
     });
   } catch (error) {
+    if (error instanceof ZodError) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "INVALID_REQUEST",
+        },
+        { status: 400 }
+      );
+    }
+
     const message =
       error instanceof Error ? error.message : "MENU_LOOKUP_FAILED";
 
-    const status =
-      error instanceof ZodError ? 400 : 500;
+    if (message === "RESTAURANT_NOT_FOUND") {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "RESTAURANT_NOT_FOUND",
+        },
+        { status: 404 }
+      );
+    }
 
     return NextResponse.json(
       {
         success: false,
-        error: message,
+        error: "MENU_LOOKUP_FAILED",
       },
-      { status }
+      { status: 500 }
     );
   }
 }

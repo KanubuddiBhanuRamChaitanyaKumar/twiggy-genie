@@ -31,6 +31,58 @@ export interface RestaurantSearchResult {
   };
 }
 
+function escapeLikePattern(value: string): string {
+  return value.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
+}
+
+const DISH_PAGE_SIZE = 1000;
+
+async function fetchEligibleRestaurantIdsForDiet(
+  diet: "veg" | "eggetarian" | "nonveg" | "jain"
+): Promise<Set<string>> {
+  const supabase = getSupabaseAdmin();
+  const eligible = new Set<string>();
+
+  for (let offset = 0; ; offset += DISH_PAGE_SIZE) {
+    let dishQuery = supabase
+      .from("dishes")
+      .select("restaurant_id")
+      .order("id", { ascending: true })
+      .range(offset, offset + DISH_PAGE_SIZE - 1);
+
+    if (diet === "veg") {
+      dishQuery = dishQuery.eq("veg_type", "veg");
+    } else if (diet === "eggetarian") {
+      dishQuery = dishQuery.in("veg_type", ["veg", "egg"]);
+    } else if (diet === "nonveg") {
+      dishQuery = dishQuery.in("veg_type", ["nonveg", "egg"]);
+    } else if (diet === "jain") {
+      dishQuery = dishQuery
+        .eq("veg_type", "veg")
+        .eq("jain_friendly", true);
+    }
+
+    const { data: matchingDishes, error: dishError } = await dishQuery;
+
+    if (dishError) {
+      throw new Error("RESTAURANT_SEARCH_FAILED");
+    }
+
+    const rows = matchingDishes ?? [];
+    for (const dish of rows) {
+      if (dish.restaurant_id) {
+        eligible.add(dish.restaurant_id);
+      }
+    }
+
+    if (rows.length < DISH_PAGE_SIZE) {
+      break;
+    }
+  }
+
+  return eligible;
+}
+
 export async function searchRestaurants(
   input: SearchRestaurantsInput
 ): Promise<RestaurantSearchResult> {
@@ -52,7 +104,7 @@ export async function searchRestaurants(
   }
 
   if (filters.cuisine) {
-    query = query.ilike("cuisine", filters.cuisine);
+    query = query.ilike("cuisine", escapeLikePattern(filters.cuisine));
   }
 
   if (filters.maxPriceBand !== undefined) {
@@ -72,40 +124,17 @@ export async function searchRestaurants(
   const { data, error } = await query;
 
   if (error) {
-    throw new Error(`Restaurant search failed: ${error.message}`);
+    throw new Error("RESTAURANT_SEARCH_FAILED");
   }
 
   let restaurants = (data ?? []) as Restaurant[];
 
   // Diet filtering is based on actual menu availability.
-  // A restaurant qualifies only if it has at least one
-  // dish matching the requested dietary preference.
+  // Paginate across all matching dishes so PostgREST's 1,000-row default cap
+  // never silently drops qualifying restaurants.
   if (filters.diet && filters.diet !== "any") {
-    let dishQuery = supabase
-      .from("dishes")
-      .select("restaurant_id");
-
-    if (filters.diet === "veg") {
-      dishQuery = dishQuery.eq("veg_type", "veg");
-    } else if (filters.diet === "nonveg") {
-      dishQuery = dishQuery.in("veg_type", ["nonveg", "egg"]);
-    } else if (filters.diet === "jain") {
-      dishQuery = dishQuery
-        .eq("veg_type", "veg")
-        .eq("jain_friendly", true);
-    }
-
-    const { data: matchingDishes, error: dishError } =
-      await dishQuery;
-
-    if (dishError) {
-      throw new Error(
-        `Diet availability lookup failed: ${dishError.message}`
-      );
-    }
-
-    const eligibleRestaurantIds = new Set(
-      (matchingDishes ?? []).map((dish) => dish.restaurant_id)
+    const eligibleRestaurantIds = await fetchEligibleRestaurantIdsForDiet(
+      filters.diet
     );
 
     restaurants = restaurants.filter((restaurant) =>
@@ -147,7 +176,7 @@ export async function getRestaurantById(
     .maybeSingle();
 
   if (error) {
-    throw new Error(`Restaurant lookup failed: ${error.message}`);
+    throw new Error("RESTAURANT_LOOKUP_FAILED");
   }
 
   return data as Restaurant | null;

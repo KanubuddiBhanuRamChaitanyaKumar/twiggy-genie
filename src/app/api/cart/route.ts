@@ -10,6 +10,51 @@ import {
 } from "@/lib/domain/cart.service";
 
 import { requireUser } from "@/lib/domain/auth.service";
+import { dishIdSchema } from "@/lib/validation/schemas";
+
+const CLIENT_CART_ERROR_PREFIXES = [
+  "ACTIVE_CART_NOT_FOUND",
+  "CART_ITEM_NOT_FOUND",
+  "CART_RESTAURANT_MISMATCH",
+  "DISH_NOT_IN_CART_RESTAURANT",
+  "DISH_NOT_IN_RESTAURANT",
+  "DISH_NOT_FOUND",
+  "DISH_ID_REQUIRED",
+  "INVALID_DISH_PRICE",
+  "INVALID_QUANTITY",
+  "MAXIMUM_QUANTITY_EXCEEDED",
+  "RESTAURANT_NOT_FOUND",
+  "RESTAURANT_CLOSED",
+  "PROFILE_NOT_FOUND",
+  "DIET_VIOLATION",
+  "JAIN_DIET_VIOLATION",
+  "ALLERGEN_VIOLATION",
+] as const;
+
+function resolveCartError(error: unknown, fallback: string) {
+  if (error instanceof ZodError) {
+    return { status: 400, error: "INVALID_REQUEST" };
+  }
+
+  const message = error instanceof Error ? error.message : fallback;
+
+  if (message === "AUTHENTICATION_REQUIRED") {
+    return { status: 401, error: "AUTHENTICATION_REQUIRED" };
+  }
+
+  const isClientError = CLIENT_CART_ERROR_PREFIXES.some(
+    (prefix) =>
+      message === prefix ||
+      message.startsWith(`${prefix}:`) ||
+      message.startsWith(`${prefix} `)
+  );
+
+  if (isClientError) {
+    return { status: 400, error: message };
+  }
+
+  return { status: 500, error: fallback };
+}
 
 // GET /api/cart
 // View the authenticated user's active cart.
@@ -33,12 +78,10 @@ export async function GET() {
       });
     }
 
-    const status =
-      message === "AUTHENTICATION_REQUIRED" ? 401 : 500;
-
+    const resolved = resolveCartError(error, "CART_LOOKUP_FAILED");
     return NextResponse.json(
-      { success: false, error: message },
-      { status }
+      { success: false, error: resolved.error },
+      { status: resolved.status }
     );
   }
 }
@@ -48,9 +91,19 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
 
-    const cart = await addToCart(user.id, body);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { success: false, error: "INVALID_REQUEST" },
+        { status: 400 }
+      );
+    }
+
+    const cart = await addToCart(
+      user.id,
+      body as { dishId: string; quantity: number }
+    );
 
     return NextResponse.json(
       {
@@ -60,19 +113,10 @@ export async function POST(request: Request) {
       { status: 201 }
     );
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "ADD_TO_CART_FAILED";
-
-    const status =
-      message === "AUTHENTICATION_REQUIRED"
-        ? 401
-        : error instanceof ZodError
-          ? 400
-          : 400;
-
+    const resolved = resolveCartError(error, "ADD_TO_CART_FAILED");
     return NextResponse.json(
-      { success: false, error: message },
-      { status }
+      { success: false, error: resolved.error },
+      { status: resolved.status }
     );
   }
 }
@@ -82,41 +126,42 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const user = await requireUser();
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
 
-    const cart = await updateCartItem(user.id, body);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { success: false, error: "INVALID_REQUEST" },
+        { status: 400 }
+      );
+    }
+
+    const cart = await updateCartItem(
+      user.id,
+      body as { dishId: string; quantity: number }
+    );
 
     return NextResponse.json({
       success: true,
       cart,
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "CART_UPDATE_FAILED";
-
-    const status =
-      message === "AUTHENTICATION_REQUIRED"
-        ? 401
-        : error instanceof ZodError
-          ? 400
-          : 400;
-
+    const resolved = resolveCartError(error, "CART_UPDATE_FAILED");
     return NextResponse.json(
-      { success: false, error: message },
-      { status }
+      { success: false, error: resolved.error },
+      { status: resolved.status }
     );
   }
 }
 
 // DELETE /api/cart?dishId=D0001
-// Remove a dish from the authenticated user's cart.
+// Remove a dish from the authenticated user's active cart.
 export async function DELETE(request: Request) {
   try {
     const user = await requireUser();
     const { searchParams } = new URL(request.url);
     const dishId = searchParams.get("dishId");
 
-    if (!dishId) {
+    if (!dishId || !dishIdSchema.safeParse(dishId).success) {
       return NextResponse.json(
         { success: false, error: "DISH_ID_REQUIRED" },
         { status: 400 }
@@ -130,15 +175,10 @@ export async function DELETE(request: Request) {
       cart,
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "CART_REMOVE_FAILED";
-
-    const status =
-      message === "AUTHENTICATION_REQUIRED" ? 401 : 400;
-
+    const resolved = resolveCartError(error, "CART_REMOVE_FAILED");
     return NextResponse.json(
-      { success: false, error: message },
-      { status }
+      { success: false, error: resolved.error },
+      { status: resolved.status }
     );
   }
 }

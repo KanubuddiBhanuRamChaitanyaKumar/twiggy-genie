@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getGeminiConfig, runGeminiAgent } from "@/lib/ai/gemini-agent";
 import { requireUser } from "@/lib/domain/auth.service";
+import {
+  consumeGenieRateLimit,
+  GenieRateLimitUnavailableError,
+} from "@/lib/domain/genie-rate-limit.service";
+import type { GenieStreamEvent } from "@/types/genie";
 
 const MAX_USER_MESSAGE_CHARS = 2000;
 const MAX_ASSISTANT_MESSAGE_CHARS = 12000;
@@ -19,6 +24,7 @@ const genieMessageSchema = z.discriminatedUnion("role", [
 
 const genieRequestSchema = z.object({
   messages: z.array(genieMessageSchema).min(1).max(20),
+  stream: z.boolean().optional(),
   context: z
     .object({
       city: z.string().trim().min(1).max(60).optional(),
@@ -116,6 +122,20 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
+    const rateLimit = await consumeGenieRateLimit(user.id);
+
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        { success: false, error: "GENIE_RATE_LIMITED" },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(rateLimit.retryAfterSeconds),
+          },
+        }
+      );
+    }
+
     const body = await request.json().catch(() => null);
     const parsed = genieRequestSchema.safeParse(body);
 
@@ -139,6 +159,95 @@ export async function POST(request: Request) {
       );
     }
 
+    const wantsStream =
+      parsed.data.stream === true ||
+      Boolean(request.headers.get("accept")?.includes("text/event-stream"));
+
+    if (wantsStream) {
+      const encoder = new TextEncoder();
+      const formatSse = (event: string, data: unknown) =>
+        encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          let closed = false;
+          const safeEnqueue = (chunk: Uint8Array) => {
+            if (closed || request.signal.aborted) return;
+            try {
+              controller.enqueue(chunk);
+            } catch {
+              closed = true;
+            }
+          };
+          const safeClose = () => {
+            if (closed) return;
+            closed = true;
+            try {
+              controller.close();
+            } catch {
+              // Already closed by abort.
+            }
+          };
+
+          const onAbort = () => safeClose();
+          request.signal.addEventListener("abort", onAbort, { once: true });
+
+          try {
+            const result = await runGeminiAgent({
+              userId: user.id,
+              messages: parsed.data.messages,
+              context: parsed.data.context,
+              onEvent: (evt: GenieStreamEvent) => {
+                if (evt.type === "status") {
+                  safeEnqueue(formatSse("status", evt));
+                } else if (evt.type === "tool") {
+                  safeEnqueue(formatSse("tool", evt));
+                } else if (evt.type === "delta") {
+                  safeEnqueue(formatSse("delta", evt));
+                }
+              },
+            });
+
+            safeEnqueue(
+              formatSse("done", {
+                type: "done",
+                payload: {
+                  success: true,
+                  ...result,
+                },
+              })
+            );
+          } catch (err) {
+            const rawCode =
+              err instanceof Error ? err.message : "GENIE_PROVIDER_ERROR";
+            const safeCode =
+              rawCode === "GENIE_NOT_CONFIGURED" ||
+              rawCode === "GENIE_RATE_LIMITED" ||
+              rawCode === "GENIE_TIMEOUT" ||
+              rawCode === "GENIE_PROVIDER_AUTH_FAILED"
+                ? rawCode
+                : "GENIE_PROVIDER_ERROR";
+            safeEnqueue(
+              formatSse("error", { type: "error", error: safeCode })
+            );
+          } finally {
+            request.signal.removeEventListener("abort", onAbort);
+            safeClose();
+          }
+        },
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-store, no-transform",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no",
+        },
+      });
+    }
+
     const result = await runGeminiAgent({
       userId: user.id,
       messages: parsed.data.messages,
@@ -150,6 +259,13 @@ export async function POST(request: Request) {
       ...result,
     });
   } catch (error) {
+    if (error instanceof GenieRateLimitUnavailableError) {
+      return NextResponse.json(
+        { success: false, error: "GENIE_RATE_LIMIT_UNAVAILABLE" },
+        { status: 503 }
+      );
+    }
+
     const message =
       error instanceof Error ? error.message : "GENIE_PROVIDER_ERROR";
 

@@ -57,7 +57,7 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Run safe unauthenticated Playwright smoke tests
+      - name: Run safe mocked Playwright E2E tests
         run: npm run test:e2e
 
       - name: Upload Playwright report

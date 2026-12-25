@@ -13,7 +13,7 @@ export class SafetyViolationError extends Error {
     public readonly code: string,
     message: string
   ) {
-    super(message);
+    super(message.startsWith(code) ? message : `${code}: ${message}`);
     this.name = "SafetyViolationError";
   }
 }
@@ -42,6 +42,18 @@ export function assertDishAllowed(
     throw new SafetyViolationError(
       "DIET_VIOLATION",
       `Dish "${dish.name}" does not satisfy the vegetarian restriction.`
+    );
+  }
+
+  // Eggetarian users may receive vegetarian or egg dishes, never meat or seafood.
+  if (
+    profile.diet === "eggetarian" &&
+    dish.veg_type !== "veg" &&
+    dish.veg_type !== "egg"
+  ) {
+    throw new SafetyViolationError(
+      "DIET_VIOLATION",
+      `Dish "${dish.name}" does not satisfy the eggetarian restriction.`
     );
   }
 

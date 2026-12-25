@@ -15,6 +15,7 @@ export const citySchema = z.enum([
 export const dietSchema = z.enum([
   "any",
   "veg",
+  "eggetarian",
   "nonveg",
   "jain",
 ]);
@@ -45,7 +46,7 @@ export const dishIdSchema = z.string().regex(
 export const searchRestaurantsSchema = z.object({
   city: citySchema.optional(),
   cuisine: z.string().trim().min(1).max(50).optional(),
-maxPriceBand: z.number().int().min(1).max(4).optional(),
+  maxPriceBand: z.number().int().min(1).max(4).optional(),
   minRating: z.number().min(0).max(5).optional(),
   openNow: z.boolean().optional(),
   diet: dietSchema.optional(),
@@ -96,7 +97,11 @@ export const cancelOrderSchema = z.object({
 // User profile
 export const profileSchema = z.object({
   fullName: z.string().trim().min(2).max(100).optional(),
-  phone: z.string().trim().min(10).max(15).optional(),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^\+?[0-9\s-]{10,15}$/, "Invalid phone number.")
+    .optional(),
   diet: dietSchema.default("any"),
   allergens: z.array(allergenSchema).default([]),
   defaultBudget: z.number().nonnegative().nullable().optional(),
@@ -105,11 +110,11 @@ export const profileSchema = z.object({
 
 // Address
 export const addressSchema = z.object({
-  label: z.string().max(50).optional(),
-  addressLine: z.string().min(5).max(300),
+  label: z.string().trim().max(50).optional(),
+  addressLine: z.string().trim().min(5).max(300),
   city: citySchema,
-  state: z.string().min(2).max(100),
-  postalCode: z.string().regex(/^\d{6}$/),
+  state: z.string().trim().min(2).max(100),
+  postalCode: z.string().trim().regex(/^\d{6}$/),
   latitude: z.number().min(-90).max(90),
   longitude: z.number().min(-180).max(180),
   isDefault: z.boolean().optional().default(false),

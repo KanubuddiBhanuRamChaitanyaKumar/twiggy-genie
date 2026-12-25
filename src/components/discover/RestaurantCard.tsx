@@ -5,7 +5,10 @@ import Image from "next/image";
 import { ArrowRight, Clock, MapPin, Star } from "lucide-react";
 import { cn } from "@/components/ui";
 import { getCuisineTheme } from "@/lib/catalog-meta";
-import { getRestaurantImage } from "@/lib/restaurant-images";
+import {
+  getRestaurantImage,
+  getRestaurantImageAlt,
+} from "@/lib/restaurant-images";
 import { formatPriceBand, formatRating } from "@/lib/format";
 import type { Restaurant } from "@/types/catalog";
 
@@ -22,7 +25,7 @@ export function RestaurantCard({
   onExplore,
   className,
 }: RestaurantCardProps) {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   if (isLoading || !restaurant) {
     return <RestaurantCardSkeleton className={className} />;
@@ -35,7 +38,7 @@ export function RestaurantCard({
   const priceBand = formatPriceBand(restaurant.price_band);
   const openHours = restaurant.open_hours?.trim();
   const restaurantImage = getRestaurantImage(restaurant);
-  const hasPhoto = Boolean(restaurantImage) && !imgFailed;
+  const hasPhoto = Boolean(restaurantImage) && failedSrc !== restaurantImage;
 
   return (
     <article
@@ -54,10 +57,10 @@ export function RestaurantCard({
             <>
               <Image
                 src={restaurantImage}
-                alt={`${restaurant.name} — ${restaurant.cuisine} cuisine`}
+                alt={getRestaurantImageAlt(restaurant)}
                 fill
                 sizes="(max-width: 639px) 100vw, (max-width: 1023px) 50vw, 33vw"
-                onError={() => setImgFailed(true)}
+                onError={() => setFailedSrc(restaurantImage)}
                 className={cn(
                   "object-cover object-center transition-transform duration-300 motion-reduce:transition-none",
                   isOpen

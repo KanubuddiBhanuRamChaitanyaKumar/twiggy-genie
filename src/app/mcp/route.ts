@@ -8,11 +8,16 @@ import { getSupabaseAdmin } from "@/lib/supabase/admin";
 async function authenticate(request: NextRequest) {
   const authorization = request.headers.get("authorization");
 
-  if (!authorization?.startsWith("Bearer ")) {
+  if (!authorization) {
     return null;
   }
 
-  const token = authorization.slice(7).trim();
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  if (!match) {
+    return null;
+  }
+
+  const token = match[1].trim();
 
   if (!token) {
     return null;

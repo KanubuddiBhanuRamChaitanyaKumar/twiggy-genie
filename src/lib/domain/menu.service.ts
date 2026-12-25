@@ -61,7 +61,7 @@ export async function getMenu(
     .order("rating", { ascending: false });
 
   if (error) {
-    throw new Error(`Menu retrieval failed: ${error.message}`);
+    throw new Error("MENU_LOOKUP_FAILED");
   }
 
   let dishes = (data ?? []) as Dish[];
@@ -70,6 +70,14 @@ export async function getMenu(
   if (filters.diet === "veg") {
     dishes = dishes.filter(
       (dish) => dish.veg_type === "veg"
+    );
+  }
+
+  if (filters.diet === "eggetarian") {
+    dishes = dishes.filter(
+      (dish) =>
+        dish.veg_type === "veg" ||
+        dish.veg_type === "egg"
     );
   }
 
@@ -153,7 +161,7 @@ export async function getDishById(
     .maybeSingle();
 
   if (error) {
-    throw new Error(`Dish lookup failed: ${error.message}`);
+    throw new Error("DISH_LOOKUP_FAILED");
   }
 
   return data as Dish | null;

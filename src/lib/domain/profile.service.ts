@@ -1,6 +1,7 @@
 
 import "server-only";
 
+import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import {
   profileSchema,
@@ -22,7 +23,7 @@ export async function getProfile(userId: string) {
     .eq("id", userId)
     .maybeSingle();
 
-  if (error) throw new Error(`Profile lookup failed: ${error.message}`);
+  if (error) throw new Error("PROFILE_LOOKUP_FAILED");
 
   return data;
 }
@@ -54,7 +55,7 @@ export async function updateProfile(
     .select()
     .single();
 
-  if (error) throw new Error(`Profile update failed: ${error.message}`);
+  if (error) throw new Error("PROFILE_UPDATE_FAILED");
 
   return data;
 }
@@ -68,18 +69,7 @@ export async function createAddress(
   const parsed = addressSchema.parse(input);
   const supabase = getSupabaseAdmin();
 
-  // If this address is the default, unset the previous default first.
-  if (parsed.isDefault) {
-    const { error: resetError } = await supabase
-      .from("addresses")
-      .update({ is_default: false })
-      .eq("user_id", userId);
-
-    if (resetError) {
-      throw new Error(`Default address update failed: ${resetError.message}`);
-    }
-  }
-
+  // Insert first so a failed insert never strips is_default from the existing default address.
   const { data, error } = await supabase
     .from("addresses")
     .insert({
@@ -96,7 +86,19 @@ export async function createAddress(
     .select()
     .single();
 
-  if (error) throw new Error(`Address creation failed: ${error.message}`);
+  if (error) throw new Error("ADDRESS_CREATE_FAILED");
+
+  if (parsed.isDefault && data?.id) {
+    const { error: resetError } = await supabase
+      .from("addresses")
+      .update({ is_default: false })
+      .eq("user_id", userId)
+      .neq("id", data.id);
+
+    if (resetError) {
+      throw new Error("ADDRESS_CREATE_FAILED");
+    }
+  }
 
   return data;
 }
@@ -115,7 +117,7 @@ export async function listAddresses(userId: string) {
     .order("is_default", { ascending: false })
     .order("created_at", { ascending: false });
 
-  if (error) throw new Error(`Address lookup failed: ${error.message}`);
+  if (error) throw new Error("ADDRESS_LOOKUP_FAILED");
 
   return data ?? [];
 }
@@ -126,21 +128,24 @@ export async function deleteAddress(
 ) {
   if (!userId) throw new Error("AUTHENTICATION_REQUIRED");
 
+  const parsedId = z.string().uuid().safeParse(addressId);
+  if (!parsedId.success) throw new Error("INVALID_ADDRESS_ID");
+
   const supabase = getSupabaseAdmin();
 
   const { data, error } = await supabase
     .from("addresses")
     .delete()
-    .eq("id", addressId)
+    .eq("id", parsedId.data)
     .eq("user_id", userId)
     .select("id")
     .maybeSingle();
 
-  if (error) throw new Error(`Address deletion failed: ${error.message}`);
+  if (error) throw new Error("ADDRESS_DELETE_FAILED");
 
   if (!data) throw new Error("ADDRESS_NOT_FOUND");
 
-  return { success: true, addressId };
+  return { success: true, addressId: parsedId.data };
 }
 
 export async function getDefaultAddress(userId: string) {
@@ -157,7 +162,7 @@ export async function getDefaultAddress(userId: string) {
     .eq("is_default", true)
     .maybeSingle();
 
-  if (error) throw new Error(`Default address lookup failed: ${error.message}`);
+  if (error) throw new Error("ADDRESS_LOOKUP_FAILED");
 
   return data;
 }

@@ -33,6 +33,14 @@ const KNOWN_ERROR_MESSAGES: Record<string, string> = {
   INVALID_QUANTITY: "Please choose a quantity between 1 and 50.",
   CART_REPLACE_FAILED:
     "Could not replace your cart right now. Your previous cart has been kept.",
+  CART_UPDATE_FAILED: "Could not update your cart right now. Please try again.",
+  CART_REMOVE_FAILED:
+    "Could not remove that item from your cart right now. Please try again.",
+  CART_CONTAINS_UNAVAILABLE_DISH:
+    "One or more items in your cart are no longer available. Please review your cart.",
+  ADD_TO_CART_FAILED: "Could not add this dish to your cart right now. Please try again.",
+  INVALID_DISH_PRICE:
+    "This dish price could not be verified right now. Please try again later.",
   MAXIMUM_QUANTITY_EXCEEDED:
     "You can add up to 50 of the same dish per order.",
   RESTAURANT_CLOSED:
@@ -44,15 +52,29 @@ const KNOWN_ERROR_MESSAGES: Record<string, string> = {
   DELIVERY_ADDRESS_NOT_FOUND:
     "The selected delivery address could not be found. Please choose another address.",
   ADDRESS_NOT_FOUND: "We could not find that delivery address.",
+  INVALID_ADDRESS_ID: "Please specify a valid delivery address.",
   ADDRESS_ID_REQUIRED: "Please select a delivery address first.",
+  ADDRESS_CREATE_FAILED: "Could not save your delivery address. Please try again.",
+  ADDRESS_LOOKUP_FAILED: "Could not load your delivery addresses. Please try again.",
+  ADDRESS_DELETE_FAILED: "Could not remove that address. Please try again.",
   CONFIRMATION_ID_REQUIRED:
     "Order confirmation has expired or is missing. Please review your order again.",
   INVALID_CONFIRMATION_ID:
     "Order confirmation is invalid or expired. Please review your order again.",
+  CONFIRMATION_NOT_FOUND:
+    "Order confirmation could not be found. Please review your order again.",
+  CONFIRMATION_EXPIRED:
+    "This order preview has expired. Please review your order again.",
+  CONFIRMATION_ALREADY_USED:
+    "This order confirmation has already been used.",
   DISH_ID_REQUIRED: "Please specify a valid dish.",
   ORDER_NOT_FOUND: "We could not find that order.",
   PROFILE_NOT_FOUND:
     "Your food profile has not been set up yet. Please save your preferences in Profile.",
+  PROFILE_LOOKUP_FAILED:
+    "Could not load your food preferences right now. Please try again.",
+  PROFILE_UPDATE_FAILED:
+    "Could not save your food preferences right now. Please try again.",
   DIET_VIOLATION:
     "This dish does not match your saved vegetarian preference.",
   JAIN_DIET_VIOLATION:
@@ -73,6 +95,12 @@ const KNOWN_ERROR_MESSAGES: Record<string, string> = {
     "Explicit human approval in Twiggy Genie is required before completing this action.",
   ORDER_CANCELLATION_APPROVAL_UNAVAILABLE:
     "Order cancellation approval is currently unavailable. Please try again later.",
+  CANCELLATION_APPROVAL_FAILED:
+    "Could not create a cancellation approval right now. Please try again.",
+  ORDER_ITEMS_LOOKUP_FAILED:
+    "Could not load items for this order right now. Please try again.",
+  INVALID_REQUEST: "Please check your input and try again.",
+  DISH_LOOKUP_FAILED: "Could not load dish details right now. Please try again.",
   APPROVAL_NOT_FOUND:
     "We could not verify that cancellation approval. Please request a new approval.",
   APPROVAL_ORDER_MISMATCH:
@@ -96,9 +124,11 @@ const KNOWN_ERROR_MESSAGES: Record<string, string> = {
   LOGOUT_FAILED: "Could not sign you out. Please try again.",
   INVALID_GENIE_REQUEST: "Please enter a valid message for Twiggy Genie.",
   GENIE_NOT_CONFIGURED:
-    "Twiggy Genie AI is not configured yet. Add GEMINI_API_KEY in .env.local and restart the server.",
+    "Twiggy Genie AI is not configured right now. Please try again later.",
   GENIE_RATE_LIMITED:
     "Twiggy Genie is temporarily busy due to rate limits. Please try again shortly.",
+  GENIE_RATE_LIMIT_UNAVAILABLE:
+    "Twiggy Genie rate limiting is temporarily unavailable. Please try again shortly.",
   GENIE_TIMEOUT:
     "Twiggy Genie took too long to respond. Please try a shorter request.",
   GENIE_PROVIDER_AUTH_FAILED:

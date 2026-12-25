@@ -11,13 +11,21 @@ import {
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Clock,
+  Copy,
   Info,
   Loader2,
+  Mic,
+  MicOff,
   RotateCcw,
   Send,
   ShieldCheck,
   Sparkles,
+  Square,
+  Users,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { Badge, Button, IconButton, Toast, cn } from "@/components/ui";
@@ -31,9 +39,77 @@ import type {
   GeniePendingApproval,
   GenieSessionMemory,
   GenieStatusResponse,
+  GenieStreamEvent,
   GenieToolEvent,
 } from "@/types/genie";
 import { GenieMessageText } from "./GenieMessageText";
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  0: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionErrorEventLike {
+  error: string;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
+}
+
+interface SpeechWindowLike extends Window {
+  SpeechRecognition?: new () => SpeechRecognitionLike;
+  webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+}
+
+interface LiveOrderSnapshot {
+  orderId: string;
+  status: string;
+  estimatedDelivery: string | null;
+  terminal: boolean;
+  checkedAt: string;
+}
+
+interface ContextBannerState {
+  mealLabel: string;
+  guidance: string;
+  weatherText: string | null;
+}
+
+interface GroupOrderSummaryItem {
+  id: string;
+  restaurantId: string;
+  restaurantName?: string;
+  title: string;
+  shareCode: string;
+  shareUrl?: string;
+  status: string;
+  totalItems?: number;
+  subtotal?: number;
+  unresolvedRestrictions?: string[];
+  participants?: Array<{
+    participantId: string;
+    participantName: string;
+    subtotal: number;
+    safetyWarnings: string[];
+    items: Array<{ id: string; dishName: string; quantity: number }>;
+  }>;
+}
 
 export interface GenieDrawerProps {
   city: string;
@@ -142,6 +218,44 @@ function makeId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function getFriendlyToolLabel(name: string): string {
+  switch (name) {
+    case "search_restaurants":
+      return "Search restaurants";
+    case "get_menu":
+      return "Inspect menu";
+    case "add_to_cart":
+      return "Add to cart";
+    case "view_cart":
+      return "View cart";
+    case "preview_order":
+      return "Preview order";
+    case "place_order":
+      return "Place order approval";
+    case "track_order":
+      return "Track order";
+    case "cancel_order":
+      return "Cancel order approval";
+    default:
+      return name.replace(/_/g, " ");
+  }
+}
+
+function parseSseBlock(block: string): { event: string; data: string } | null {
+  const lines = block.split(/\r?\n/);
+  let event = "message";
+  const dataLines: string[] = [];
+  for (const line of lines) {
+    if (line.startsWith("event:")) {
+      event = line.slice(6).trim();
+    } else if (line.startsWith("data:")) {
+      dataLines.push(line.slice(5).trim());
+    }
+  }
+  if (dataLines.length === 0) return null;
+  return { event, data: dataLines.join("\n") };
+}
+
 export function GenieDrawer({
   city,
   addresses,
@@ -186,7 +300,71 @@ export function GenieDrawer({
   >(null);
   const replaceInFlightRef = useRef(false);
 
+  // G1 streaming state
+  const requestAbortRef = useRef<AbortController | null>(null);
+  const [streamingReply, setStreamingReply] = useState("");
+  const [liveToolTrace, setLiveToolTrace] = useState<
+    Array<{ name: string; phase: "start" | "result"; status?: GenieToolEvent["status"]; summary: string }>
+  >([]);
+
+  // G3 live order tracking SSE state
+  const [liveOrderId, setLiveOrderId] = useState<string | null>(null);
+  const [liveOrder, setLiveOrder] = useState<LiveOrderSnapshot | null>(null);
+
+  // Bonus A voice ordering state
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [speakReplies, setSpeakReplies] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState("");
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+
+  // Bonus C group order panel state
+  const [groupPanelOpen, setGroupPanelOpen] = useState(false);
+  const [groupTitle, setGroupTitle] = useState("Team Lunch");
+  const [groupRestaurantId, setGroupRestaurantId] = useState("");
+  const [groupLoading, setGroupLoading] = useState(false);
+  const [groupError, setGroupError] = useState("");
+  const [activeGroup, setActiveGroup] = useState<GroupOrderSummaryItem | null>(null);
+  const [groupCopied, setGroupCopied] = useState(false);
+
+  // Bonus D time-of-day / honest weather context state
+  const [contextBanner, setContextBanner] = useState<ContextBannerState | null>(null);
+
+  const speakText = useCallback(
+    (text: string) => {
+      if (!speakReplies || typeof window === "undefined" || !("speechSynthesis" in window)) {
+        return;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        const plain = text
+          .replace(/\*\*/g, "")
+          .replace(/[#_`]/g, "")
+          .slice(0, 600);
+        const utterance = new SpeechSynthesisUtterance(plain);
+        utterance.lang = "en-IN";
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        // Non-blocking fallback when synthesis fails.
+      }
+    },
+    [speakReplies]
+  );
+
+  const stopGeneration = useCallback(() => {
+    requestAbortRef.current?.abort();
+    requestAbortRef.current = null;
+    setSending(false);
+    setStreamingReply("");
+    setLiveToolTrace([]);
+  }, []);
+
   const closeDrawer = useCallback(() => {
+    requestAbortRef.current?.abort();
+    recognitionRef.current?.abort();
+    setVoiceListening(false);
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
     setOpen(false);
     requestAnimationFrame(() => {
       launcherRef.current?.focus();
@@ -240,6 +418,74 @@ export function GenieDrawer({
     };
   }, [open]);
 
+  // Bonus D: Fetch IST time-of-day context and honest opt-in weather on open.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    async function loadContext() {
+      try {
+        const res = await fetch(
+          `/api/suggestions/context?city=${encodeURIComponent(city)}`,
+          { credentials: "same-origin" }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          timeContext?: { label?: string; guidance?: string };
+          weather?: { available?: boolean; temperatureC?: number; condition?: string };
+        };
+        if (cancelled || !data.timeContext?.label) return;
+        const weatherText =
+          data.weather?.available && typeof data.weather.temperatureC === "number"
+            ? `${Math.round(data.weather.temperatureC)}°C${data.weather.condition ? ` · ${data.weather.condition}` : ""}`
+            : null;
+        setContextBanner({
+          mealLabel: data.timeContext.label,
+          guidance: data.timeContext.guidance ?? "",
+          weatherText,
+        });
+      } catch {
+        // Non-blocking context hint.
+      }
+    }
+    void loadContext();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, city]);
+
+  // G3: Authenticated SSE subscription for real persisted order status updates.
+  useEffect(() => {
+    if (!open || !liveOrderId || typeof EventSource === "undefined") return;
+    const source = new EventSource(`/api/orders/${encodeURIComponent(liveOrderId)}/stream`);
+
+    const onStatus = (event: MessageEvent<string>) => {
+      try {
+        const snap = JSON.parse(event.data) as LiveOrderSnapshot;
+        setLiveOrder(snap);
+        if (snap.terminal) {
+          source.close();
+        }
+      } catch {
+        // Ignore malformed frame
+      }
+    };
+    const onDone = () => source.close();
+    const onError = () => {
+      source.close();
+    };
+
+    source.addEventListener("status", onStatus as EventListener);
+    source.addEventListener("done", onDone);
+    source.addEventListener("error", onError);
+
+    return () => {
+      source.removeEventListener("status", onStatus as EventListener);
+      source.removeEventListener("done", onDone);
+      source.removeEventListener("error", onError);
+      source.close();
+    };
+  }, [open, liveOrderId]);
+
   useEffect(() => {
     if (!open || !scrollRef.current) return;
     const frameId = requestAnimationFrame(() => {
@@ -248,14 +494,17 @@ export function GenieDrawer({
       }
     });
     return () => cancelAnimationFrame(frameId);
-  }, [entries, sending, open, dismissedApprovals]);
+  }, [entries, sending, streamingReply, liveToolTrace, open, dismissedApprovals]);
 
-  async function sendMessage(rawText: string) {
+  const sendMessage = useCallback(async function sendMessageInner(rawText: string) {
     const text = rawText.trim();
     if (!text || sending) return;
 
     setError("");
+    setVoiceNotice("");
     setInput("");
+    setStreamingReply("");
+    setLiveToolTrace([]);
     const userEntry: ConversationEntry = {
       id: makeId(),
       role: "user",
@@ -266,6 +515,9 @@ export function GenieDrawer({
     setEntries(nextEntries);
     setLoadingLabel(getLoadingStatusMessage(text));
     setSending(true);
+
+    const controller = new AbortController();
+    requestAbortRef.current = controller;
 
     const payloadMessages: GenieMessage[] = nextEntries
       .slice(-20)
@@ -286,8 +538,13 @@ export function GenieDrawer({
       const response = await fetch("/api/genie", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream, application/json",
+        },
         body: JSON.stringify({
+          stream: true,
           messages: payloadMessages,
           context: {
             city,
@@ -305,22 +562,87 @@ export function GenieDrawer({
         }),
       });
 
-      const data = (await response.json().catch(() => ({}))) as
-        | GenieChatResponse
-        | { success?: false; error?: string };
+      const contentType = response.headers.get("content-type") ?? "";
+      let data: GenieChatResponse | null = null;
 
-      if (!response.ok || !("reply" in data)) {
-        const code =
-          "error" in data && typeof data.error === "string"
-            ? data.error
-            : `Request failed (${response.status})`;
-        if (code === "GENIE_NOT_CONFIGURED") {
-          setStatus((current) => ({
-            configured: false,
-            model: current?.model ?? "gemini-3.5-flash-lite",
-          }));
+      if (response.ok && contentType.includes("text/event-stream") && response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let accumulatedReply = "";
+        let streamErrorCode: string | null = null;
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const blocks = buffer.split("\n\n");
+          buffer = blocks.pop() ?? "";
+
+          for (const block of blocks) {
+            const parsed = parseSseBlock(block);
+            if (!parsed) continue;
+            let eventPayload: GenieStreamEvent | null = null;
+            try {
+              eventPayload = JSON.parse(parsed.data) as GenieStreamEvent;
+            } catch {
+              continue;
+            }
+
+            if (eventPayload.type === "status") {
+              setLoadingLabel(eventPayload.message);
+            } else if (eventPayload.type === "tool") {
+              setLiveToolTrace((prev) => [
+                ...prev.slice(-7),
+                {
+                  name: eventPayload.name,
+                  phase: eventPayload.phase,
+                  status: eventPayload.status,
+                  summary: eventPayload.summary,
+                },
+              ]);
+            } else if (eventPayload.type === "delta") {
+              accumulatedReply += eventPayload.text;
+              setStreamingReply(accumulatedReply);
+            } else if (eventPayload.type === "done") {
+              data = eventPayload.payload;
+            } else if (eventPayload.type === "error") {
+              streamErrorCode = eventPayload.error;
+            }
+          }
         }
-        throw new ApiError(code, response.status);
+
+        if (streamErrorCode) {
+          if (streamErrorCode === "GENIE_NOT_CONFIGURED") {
+            setStatus((current) => ({
+              configured: false,
+              model: current?.model ?? "gemini-3.5-flash-lite",
+            }));
+          }
+          throw new ApiError(streamErrorCode, 502);
+        }
+        if (!data) {
+          throw new ApiError("GENIE_STREAM_INTERRUPTED", 502);
+        }
+      } else {
+        const json = (await response.json().catch(() => ({}))) as
+          | GenieChatResponse
+          | { success?: false; error?: string };
+
+        if (!response.ok || !("reply" in json)) {
+          const code =
+            "error" in json && typeof json.error === "string"
+              ? json.error
+              : `Request failed (${response.status})`;
+          if (code === "GENIE_NOT_CONFIGURED") {
+            setStatus((current) => ({
+              configured: false,
+              model: current?.model ?? "gemini-3.5-flash-lite",
+            }));
+          }
+          throw new ApiError(code, response.status);
+        }
+        data = json;
       }
 
       setStatus({ configured: true, model: data.model });
@@ -338,14 +660,28 @@ export function GenieDrawer({
           pendingApprovals: data.pendingApprovals,
         },
       ]);
+      speakText(data.reply);
 
       if (data.cartChanged) {
         await onCartChanged();
       }
       if (data.activeOrderId) {
+        setLiveOrderId(data.activeOrderId);
         await onTrackOrder(data.activeOrderId);
       }
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setEntries((current) => [
+          ...current,
+          {
+            id: makeId(),
+            role: "assistant",
+            text: "Response stopped.",
+            infoNotice: "Generation stopped before completion. Your cart and orders were not changed.",
+          },
+        ]);
+        return;
+      }
       setError(
         formatUserError(
           err,
@@ -353,7 +689,169 @@ export function GenieDrawer({
         )
       );
     } finally {
+      if (requestAbortRef.current === controller) {
+        requestAbortRef.current = null;
+      }
+      setStreamingReply("");
+      setLiveToolTrace([]);
       setSending(false);
+    }
+  }, [
+    activeCart,
+    addresses,
+    city,
+    entries,
+    onCartChanged,
+    onTrackOrder,
+    selectedAddressId,
+    sending,
+    sessionMemory,
+    speakText,
+  ]);
+
+  function toggleVoiceInput() {
+    setVoiceNotice("");
+    if (voiceListening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setVoiceListening(false);
+      return;
+    }
+
+    if (typeof window === "undefined") return;
+    const speechWin = window as SpeechWindowLike;
+    const SpeechRec =
+      speechWin.SpeechRecognition ?? speechWin.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setVoiceNotice(
+        "Voice input is not supported in this browser. You can type your request below."
+      );
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRec();
+      recognition.lang = "en-IN";
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      recognition.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript?.trim() ?? "";
+        if (transcript) {
+          void sendMessage(transcript);
+        }
+      };
+      recognition.onerror = (event) => {
+        setVoiceListening(false);
+        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+          setVoiceNotice(
+            "Microphone permission denied. Enable mic access or type your message instead."
+          );
+        } else if (event.error !== "aborted") {
+          setVoiceNotice("Could not capture voice clearly. Please try typing.");
+        }
+      };
+      recognition.onend = () => setVoiceListening(false);
+      recognitionRef.current = recognition;
+      setVoiceListening(true);
+      recognition.start();
+    } catch {
+      setVoiceListening(false);
+      setVoiceNotice("Could not start voice input. Please use text instead.");
+    }
+  }
+
+  async function handleCreateGroupOrder() {
+    const rid =
+      groupRestaurantId.trim() ||
+      activeCart?.restaurantId ||
+      sessionMemory?.activeRestaurantId ||
+      sessionMemory?.lastRestaurants?.[0]?.id ||
+      "";
+    if (!rid) {
+      setGroupError("Select or search a restaurant first to start a group order.");
+      return;
+    }
+    setGroupLoading(true);
+    setGroupError("");
+    setGroupCopied(false);
+    try {
+      const res = await fetch("/api/group-orders", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          restaurantId: rid,
+          title: groupTitle.trim() || "Group Order",
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: string;
+        groupOrder?: GroupOrderSummaryItem;
+      };
+      if (!res.ok || !json.success || !json.groupOrder) {
+        throw new ApiError(json.error || "GROUP_ORDER_CREATE_FAILED", res.status);
+      }
+      setActiveGroup(json.groupOrder);
+    } catch (err) {
+      setGroupError(
+        err instanceof ApiError && err.message === "GROUP_ORDERS_UNAVAILABLE"
+          ? "Group orders require the latest Supabase migration to be applied."
+          : formatUserError(err, "Could not create a group order right now.")
+      );
+    } finally {
+      setGroupLoading(false);
+    }
+  }
+
+  async function handleRefreshGroupOrder(groupId: string) {
+    setGroupLoading(true);
+    setGroupError("");
+    try {
+      const res = await fetch(`/api/group-orders/${encodeURIComponent(groupId)}`, {
+        credentials: "same-origin",
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: string;
+        groupOrder?: GroupOrderSummaryItem;
+      };
+      if (!res.ok || !json.success || !json.groupOrder) {
+        throw new ApiError(json.error || "GROUP_ORDER_LOOKUP_FAILED", res.status);
+      }
+      setActiveGroup(json.groupOrder);
+    } catch (err) {
+      setGroupError(formatUserError(err, "Could not refresh group order."));
+    } finally {
+      setGroupLoading(false);
+    }
+  }
+
+  async function handleSubmitGroupOrder(groupId: string) {
+    setGroupLoading(true);
+    setGroupError("");
+    try {
+      const res = await fetch(
+        `/api/group-orders/${encodeURIComponent(groupId)}/submit`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmSubmit: true }),
+        }
+      );
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: string;
+        groupOrder?: GroupOrderSummaryItem;
+      };
+      if (!res.ok || !json.success || !json.groupOrder) {
+        throw new ApiError(json.error || "GROUP_ORDER_SUBMIT_FAILED", res.status);
+      }
+      setActiveGroup(json.groupOrder);
+    } catch (err) {
+      setGroupError(formatUserError(err, "Could not submit group order."));
+    } finally {
+      setGroupLoading(false);
     }
   }
 
@@ -365,9 +863,15 @@ export function GenieDrawer({
   }
 
   function resetConversation() {
+    requestAbortRef.current?.abort();
     setEntries([]);
     setSessionMemory(undefined);
+    setLiveOrderId(null);
+    setLiveOrder(null);
+    setStreamingReply("");
+    setLiveToolTrace([]);
     setError("");
+    setVoiceNotice("");
     setDismissedApprovals(new Set());
     inputRef.current?.focus();
   }
@@ -583,6 +1087,35 @@ export function GenieDrawer({
               </div>
 
               <div className="flex shrink-0 items-center gap-1">
+                <IconButton
+                  aria-label={speakReplies ? "Disable spoken replies" : "Enable spoken replies"}
+                  variant="ghost"
+                  onClick={() => setSpeakReplies((prev) => !prev)}
+                  className={cn(
+                    "text-white hover:bg-white/10 focus-visible:outline-lime",
+                    speakReplies && "bg-white/15"
+                  )}
+                  icon={
+                    speakReplies ? (
+                      <Volume2 className="h-4 w-4" />
+                    ) : (
+                      <VolumeX className="h-4 w-4" />
+                    )
+                  }
+                />
+                <IconButton
+                  aria-label="Open group order"
+                  variant="ghost"
+                  onClick={() => {
+                    setGroupPanelOpen((prev) => !prev);
+                    setGroupError("");
+                  }}
+                  className={cn(
+                    "text-white hover:bg-white/10 focus-visible:outline-lime",
+                    groupPanelOpen && "bg-white/15"
+                  )}
+                  icon={<Users className="h-4 w-4" />}
+                />
                 {entries.length > 0 && (
                   <IconButton
                     aria-label="Clear conversation"
@@ -602,12 +1135,149 @@ export function GenieDrawer({
               </div>
             </header>
 
+            {/* Live persisted order status pill (G3 SSE) */}
+            {liveOrder && (
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-success-border bg-success-bg px-4 py-2 text-xs text-success-fg">
+                <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold">
+                  <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    Live order: {liveOrder.status.replace(/_/g, " ")}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLiveOrderId(null);
+                    setLiveOrder(null);
+                  }}
+                  className="shrink-0 font-semibold underline hover:opacity-80"
+                >
+                  Hide
+                </button>
+              </div>
+            )}
+
+            {/* Inline Group Order panel (Bonus C) */}
+            {groupPanelOpen && (
+              <div className="shrink-0 space-y-2.5 border-b border-border-subtle bg-surface px-4 py-3 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-heading text-sm font-bold text-charcoal">
+                    Group order
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setGroupPanelOpen(false)}
+                    className="text-xs font-medium text-secondary hover:text-charcoal"
+                  >
+                    Close
+                  </button>
+                </div>
+                {!activeGroup ? (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={groupTitle}
+                        onChange={(e) => setGroupTitle(e.target.value)}
+                        placeholder="Order title"
+                        aria-label="Group order title"
+                        className="rounded-[10px] border border-border-control bg-canvas px-2.5 py-1.5 text-xs text-charcoal"
+                      />
+                      <input
+                        type="text"
+                        value={groupRestaurantId}
+                        onChange={(e) => setGroupRestaurantId(e.target.value)}
+                        placeholder={
+                          activeCart?.restaurantId ||
+                          sessionMemory?.activeRestaurantId ||
+                          "Restaurant ID (e.g. R001)"
+                        }
+                        aria-label="Restaurant ID for group order"
+                        className="rounded-[10px] border border-border-control bg-canvas px-2.5 py-1.5 text-xs text-charcoal"
+                      />
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      isLoading={groupLoading}
+                      onClick={() => void handleCreateGroupOrder()}
+                    >
+                      Create shared cart
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-charcoal">
+                        {activeGroup.title} · {activeGroup.restaurantName ?? activeGroup.restaurantId}
+                      </span>
+                      <Badge tone={activeGroup.status === "OPEN" ? "success" : "neutral"}>
+                        {activeGroup.status}
+                      </Badge>
+                    </div>
+                    {activeGroup.shareCode && (
+                      <div className="flex items-center justify-between gap-2 rounded-[10px] border border-border-subtle bg-canvas px-2.5 py-1.5">
+                        <span className="truncate font-mono text-[11px] text-secondary">
+                          Code: {activeGroup.shareCode}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const link = `${window.location.origin}/api/group-orders/${activeGroup.id}?code=${encodeURIComponent(activeGroup.shareCode)}`;
+                            void navigator.clipboard?.writeText(link);
+                            setGroupCopied(true);
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1 font-semibold text-forest"
+                        >
+                          <Copy className="h-3 w-3" />
+                          {groupCopied ? "Copied" : "Copy link"}
+                        </button>
+                      </div>
+                    )}
+                    {activeGroup.unresolvedRestrictions &&
+                      activeGroup.unresolvedRestrictions.length > 0 && (
+                        <p className="rounded-[10px] border border-warning-border bg-warning-bg px-2.5 py-1.5 text-warning-fg">
+                          Restrictions flagged: {activeGroup.unresolvedRestrictions.join("; ")}
+                        </p>
+                      )}
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        isLoading={groupLoading}
+                        onClick={() => void handleRefreshGroupOrder(activeGroup.id)}
+                      >
+                        Refresh
+                      </Button>
+                      {activeGroup.status === "OPEN" && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          isLoading={groupLoading}
+                          disabled={
+                            !activeGroup.totalItems ||
+                            Boolean(activeGroup.unresolvedRestrictions?.length)
+                          }
+                          onClick={() => void handleSubmitGroupOrder(activeGroup.id)}
+                        >
+                          Submit group order
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {groupError && (
+                  <p className="text-xs text-danger-fg">{groupError}</p>
+                )}
+              </div>
+            )}
+
             {/* Configuration warning */}
             {status?.configured === false && (
               <div className="shrink-0 border-b border-border-subtle bg-surface px-4 py-3">
                 <Toast
                   tone="warning"
-                  message="Gemini is not configured yet. Add GEMINI_API_KEY in .env.local and restart the dev server."
+                  message="Twiggy Genie AI is not configured right now. Please try again later."
                 />
               </div>
             )}
@@ -637,6 +1307,14 @@ export function GenieDrawer({
                         Approval gated
                       </Badge>
                       <Badge tone="neutral">{city}</Badge>
+                      {contextBanner && (
+                        <Badge tone="neutral">
+                          {contextBanner.mealLabel}
+                          {contextBanner.weatherText
+                            ? ` · ${contextBanner.weatherText}`
+                            : ""}
+                        </Badge>
+                      )}
                     </div>
                   </div>
 
@@ -748,38 +1426,69 @@ export function GenieDrawer({
                               )
                           )
                         );
-                        // Hide routine search/menu/cart technical activity pills;
-                        // surface only active approval prompts or genuine errors.
+                        // Keep routine search/menu/cart pills hidden by default,
+                        // but always allow inspecting the collapsible activity trace.
                         const visibleEvents = entry.toolEvents.filter(
                           (event) =>
                             (event.status === "approval_required" &&
                               hasOpenApproval) ||
                             event.status === "error"
                         );
-                        if (visibleEvents.length === 0) return null;
 
                         return (
-                          <div className="flex max-w-[95%] flex-wrap gap-1.5">
-                            {visibleEvents.map((event, idx) => (
-                              <Badge
-                                key={`${entry.id}-tool-${idx}`}
-                                className="whitespace-normal text-left leading-4"
-                                tone={
-                                  event.status === "approval_required"
-                                    ? "warning"
-                                    : "danger"
-                                }
-                                icon={
-                                  event.status === "approval_required" ? (
-                                    <ShieldCheck className="h-3 w-3" />
-                                  ) : (
-                                    <AlertTriangle className="h-3 w-3" />
-                                  )
-                                }
-                              >
-                                {formatFriendlyToolStatus(event)}
-                              </Badge>
-                            ))}
+                          <div className="flex w-full max-w-[95%] flex-col gap-1.5">
+                            {visibleEvents.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {visibleEvents.map((event, idx) => (
+                                  <Badge
+                                    key={`${entry.id}-tool-${idx}`}
+                                    className="whitespace-normal text-left leading-4"
+                                    tone={
+                                      event.status === "approval_required"
+                                        ? "warning"
+                                        : "danger"
+                                    }
+                                    icon={
+                                      event.status === "approval_required" ? (
+                                        <ShieldCheck className="h-3 w-3" />
+                                      ) : (
+                                        <AlertTriangle className="h-3 w-3" />
+                                      )
+                                    }
+                                  >
+                                    {formatFriendlyToolStatus(event)}
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
+                            <details className="rounded-[10px] border border-border-subtle bg-surface/80 px-2.5 py-1.5 text-[11px] text-secondary">
+                              <summary className="flex cursor-pointer list-none items-center gap-1 font-medium text-secondary hover:text-charcoal">
+                                <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                                <span>
+                                  Activity trace ({entry.toolEvents.length} step
+                                  {entry.toolEvents.length === 1 ? "" : "s"})
+                                </span>
+                              </summary>
+                              <ul className="mt-1.5 space-y-1 border-t border-border-subtle pt-1.5">
+                                {entry.toolEvents.map((event, idx) => (
+                                  <li
+                                    key={`${entry.id}-trace-${idx}`}
+                                    className="flex items-start justify-between gap-2"
+                                  >
+                                    <span className="font-medium text-charcoal">
+                                      {getFriendlyToolLabel(event.name)}
+                                    </span>
+                                    <span className="text-right">
+                                      {event.status === "error"
+                                        ? "issue"
+                                        : event.status === "approval_required"
+                                          ? "needs approval"
+                                          : "done"}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
                           </div>
                         );
                       })()}
@@ -1034,13 +1743,61 @@ export function GenieDrawer({
               )}
 
               {sending && (
-                <div className="flex items-center gap-2 text-sm text-secondary">
-                  <Loader2
-                    className="h-4 w-4 animate-spin text-forest"
-                    aria-hidden="true"
-                  />
-                  <span>{loadingLabel}</span>
+                <div className="space-y-2">
+                  {liveToolTrace.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {liveToolTrace
+                        .filter((t) => t.phase === "result" || t === liveToolTrace[liveToolTrace.length - 1])
+                        .slice(-3)
+                        .map((item, idx) => (
+                          <Badge
+                            key={`live-tool-${idx}`}
+                            tone={
+                              item.status === "error"
+                                ? "danger"
+                                : item.status === "approval_required"
+                                  ? "warning"
+                                  : "neutral"
+                            }
+                          >
+                            {getFriendlyToolLabel(item.name)}
+                            {item.phase === "start" ? "…" : ` · ${item.status ?? "ok"}`}
+                          </Badge>
+                        ))}
+                    </div>
+                  )}
+                  {streamingReply ? (
+                    <div className="max-w-[92%] rounded-[16px] border border-border-subtle bg-surface px-4 py-3 text-charcoal">
+                      <GenieMessageText text={streamingReply} isUser={false} />
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 text-sm text-secondary">
+                      <span className="inline-flex items-center gap-2">
+                        <Loader2
+                          className="h-4 w-4 animate-spin text-forest"
+                          aria-hidden="true"
+                        />
+                        <span>{loadingLabel}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={stopGeneration}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-charcoal hover:underline"
+                      >
+                        <Square className="h-3 w-3" aria-hidden="true" />
+                        Stop
+                      </button>
+                    </div>
+                  )}
                 </div>
+              )}
+
+              {voiceNotice && (
+                <Toast
+                  tone="warning"
+                  message={voiceNotice}
+                  onDismiss={() => setVoiceNotice("")}
+                />
               )}
 
               {error && (
@@ -1075,17 +1832,47 @@ export function GenieDrawer({
                   placeholder="Ask for restaurants, veg dishes, cart status…"
                   className="min-h-12 flex-1 resize-none rounded-[12px] border border-border-control bg-surface px-3.5 py-2.5 text-sm text-charcoal placeholder:text-secondary focus:border-forest focus:outline-2 focus:outline-offset-0 focus:outline-forest"
                 />
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="md"
-                  isLoading={sending}
-                  disabled={!input.trim()}
-                  aria-label="Send message to Twiggy Genie"
-                  className="px-3.5"
-                >
-                  <Send className="h-4 w-4" aria-hidden="true" />
-                </Button>
+                <IconButton
+                  type="button"
+                  variant="outline"
+                  aria-label={voiceListening ? "Stop voice input" : "Start voice input"}
+                  onClick={toggleVoiceInput}
+                  disabled={sending}
+                  className={cn(
+                    voiceListening &&
+                      "animate-pulse border-forest bg-forest text-white hover:bg-forest-hover"
+                  )}
+                  icon={
+                    voiceListening ? (
+                      <MicOff className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Mic className="h-4 w-4" aria-hidden="true" />
+                    )
+                  }
+                />
+                {sending ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="md"
+                    onClick={stopGeneration}
+                    aria-label="Stop generating response"
+                    className="px-3.5"
+                  >
+                    <Square className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                ) : (
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="md"
+                    disabled={!input.trim()}
+                    aria-label="Send message to Twiggy Genie"
+                    className="px-3.5"
+                  >
+                    <Send className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                )}
               </div>
               <p className="mt-1.5 text-[11px] text-secondary">
                 Enter to send · Shift+Enter for newline · Orders always require

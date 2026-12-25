@@ -8,15 +8,22 @@ const approvalSchema = z.object({
   confirmationId: z.string().uuid(),
 });
 
+const CLIENT_ERRORS = new Set([
+  "INVALID_CONFIRMATION_ID",
+  "CONFIRMATION_NOT_FOUND",
+  "CONFIRMATION_EXPIRED",
+  "CONFIRMATION_ALREADY_USED",
+]);
+
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
     const parsed = approvalSchema.safeParse(body);
 
     if (!parsed.success) {
       return NextResponse.json(
-        { error: "INVALID_CONFIRMATION_ID" },
+        { success: false, error: "INVALID_CONFIRMATION_ID" },
         { status: 400 }
       );
     }
@@ -34,13 +41,23 @@ export async function POST(request: Request) {
     const message =
       error instanceof Error ? error.message : "APPROVAL_FAILED";
 
-    const status = message.includes("AUTHENTICATION_REQUIRED")
-      ? 401
-      : 400;
+    if (message === "AUTHENTICATION_REQUIRED") {
+      return NextResponse.json(
+        { success: false, error: "AUTHENTICATION_REQUIRED" },
+        { status: 401 }
+      );
+    }
+
+    if (CLIENT_ERRORS.has(message)) {
+      return NextResponse.json(
+        { success: false, error: message },
+        { status: message === "CONFIRMATION_NOT_FOUND" ? 404 : 400 }
+      );
+    }
 
     return NextResponse.json(
-      { error: message },
-      { status }
+      { success: false, error: "APPROVAL_FAILED" },
+      { status: 500 }
     );
   }
 }

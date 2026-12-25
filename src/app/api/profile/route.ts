@@ -24,7 +24,10 @@ export async function GET() {
       message === "AUTHENTICATION_REQUIRED" ? 401 : 500;
 
     return NextResponse.json(
-      { success: false, error: message },
+      {
+        success: false,
+        error: status === 401 ? "AUTHENTICATION_REQUIRED" : "PROFILE_LOOKUP_FAILED",
+      },
       { status }
     );
   }
@@ -33,27 +36,43 @@ export async function GET() {
 export async function PATCH(request: Request) {
   try {
     const user = await requireUser();
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
 
-    const profile = await updateProfile(user.id, body);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { success: false, error: "INVALID_REQUEST" },
+        { status: 400 }
+      );
+    }
+
+    const profile = await updateProfile(
+      user.id,
+      body as Parameters<typeof updateProfile>[1]
+    );
 
     return NextResponse.json({
       success: true,
       profile,
     });
   } catch (error) {
+    if (error instanceof ZodError) {
+      return NextResponse.json(
+        { success: false, error: "INVALID_REQUEST" },
+        { status: 400 }
+      );
+    }
+
     const message =
       error instanceof Error ? error.message : "PROFILE_UPDATE_FAILED";
 
     const status =
-      message === "AUTHENTICATION_REQUIRED"
-        ? 401
-        : error instanceof ZodError
-          ? 400
-          : 500;
+      message === "AUTHENTICATION_REQUIRED" ? 401 : 500;
 
     return NextResponse.json(
-      { success: false, error: message },
+      {
+        success: false,
+        error: status === 401 ? "AUTHENTICATION_REQUIRED" : "PROFILE_UPDATE_FAILED",
+      },
       { status }
     );
   }

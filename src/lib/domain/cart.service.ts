@@ -64,7 +64,7 @@ async function getUserSafetyProfile(
     .maybeSingle();
 
   if (error) {
-    throw new Error(`Profile lookup failed: ${error.message}`);
+    throw new Error("PROFILE_LOOKUP_FAILED");
   }
 
   if (!data) {
@@ -96,7 +96,7 @@ async function getActiveCart(
     .maybeSingle();
 
   if (error) {
-    throw new Error(`Cart lookup failed: ${error.message}`);
+    throw new Error("CART_LOOKUP_FAILED");
   }
 
   return data as Cart | null;
@@ -129,7 +129,7 @@ async function getOrCreateCart(
         .eq("cart_id", activeCart.id);
 
       if (countError) {
-        throw new Error(`Cart item check failed: ${countError.message}`);
+        throw new Error("CART_LOOKUP_FAILED");
       }
 
       if ((count ?? 0) > 0) {
@@ -154,9 +154,7 @@ async function getOrCreateCart(
         .maybeSingle();
 
       if (rebindError) {
-        throw new Error(
-          `Cart restaurant update failed: ${rebindError.message}`
-        );
+        throw new Error("CART_UPDATE_FAILED");
       }
 
       if (reboundCart) {
@@ -190,7 +188,7 @@ async function getOrCreateCart(
     .single();
 
   if (error) {
-    throw new Error(`Cart creation failed: ${error.message}`);
+    throw new Error("ADD_TO_CART_FAILED");
   }
 
   return data as Cart;
@@ -212,7 +210,7 @@ async function buildCartView(
     .eq("cart_id", cart.id);
 
   if (error) {
-    throw new Error(`Cart items lookup failed: ${error.message}`);
+    throw new Error("CART_LOOKUP_FAILED");
   }
 
   return formatCartResult(cart, restaurant, cartItems ?? []);
@@ -238,9 +236,7 @@ async function formatCartResult(
       .in("id", dishIds);
 
     if (dishError) {
-      throw new Error(
-        `Cart dish details lookup failed: ${dishError.message}`
-      );
+      throw new Error("CART_LOOKUP_FAILED");
     }
 
     dishesById = new Map(
@@ -304,11 +300,15 @@ const KNOWN_ADD_TO_CART_ERROR_CODES = [
 
 function mapAddToCartRpcError(rawMessage: string): string {
   for (const code of KNOWN_ADD_TO_CART_ERROR_CODES) {
-    if (rawMessage.startsWith(code)) {
+    if (
+      rawMessage === code ||
+      rawMessage.startsWith(`${code}:`) ||
+      rawMessage.startsWith(`${code} `)
+    ) {
       return rawMessage;
     }
   }
-  return `ADD_TO_CART_FAILED: ${rawMessage}`;
+  return "ADD_TO_CART_FAILED";
 }
 
 /**
@@ -384,6 +384,11 @@ async function addToCartLegacy(
     throw new Error("DISH_NOT_FOUND");
   }
 
+  const dishPrice = Number(dish.price);
+  if (!Number.isFinite(dishPrice) || dishPrice <= 0) {
+    throw new Error("INVALID_DISH_PRICE");
+  }
+
   // Wave 2: restaurant availability + existing item lookup (only when reusing
   // a cart belonging to the same restaurant).
   const canLookupExistingItem = Boolean(
@@ -418,9 +423,7 @@ async function addToCartLegacy(
   const cart = await getOrCreateCart(userId, restaurant.id, existingCart);
 
   if (existingItemResult.error) {
-    throw new Error(
-      `Cart item lookup failed: ${existingItemResult.error.message}`
-    );
+    throw new Error("CART_LOOKUP_FAILED");
   }
 
   const existingItem = existingItemResult.data;
@@ -437,15 +440,13 @@ async function addToCartLegacy(
       .from("cart_items")
       .update({
         quantity: newQuantity,
-        unit_price: dish.price,
+        unit_price: dishPrice,
       })
       .eq("id", existingItem.id)
       .eq("cart_id", cart.id);
 
     if (error) {
-      throw new Error(
-        `Cart item update failed: ${error.message}`
-      );
+      throw new Error("ADD_TO_CART_FAILED");
     }
   } else {
     const { error } = await supabase
@@ -454,13 +455,11 @@ async function addToCartLegacy(
         cart_id: cart.id,
         dish_id: dish.id,
         quantity: filters.quantity,
-        unit_price: dish.price,
+        unit_price: dishPrice,
       });
 
     if (error) {
-      throw new Error(
-        `Adding dish to cart failed: ${error.message}`
-      );
+      throw new Error("ADD_TO_CART_FAILED");
     }
   }
 
@@ -505,7 +504,7 @@ export async function viewCart(
   }
 
   if (cartItemsResult.error) {
-    throw new Error(`Cart items lookup failed: ${cartItemsResult.error.message}`);
+    throw new Error("CART_LOOKUP_FAILED");
   }
 
   return formatCartResult(cart, restaurant, cartItemsResult.data ?? []);
@@ -544,6 +543,11 @@ export async function updateCartItem(
     throw new Error("DISH_NOT_IN_CART_RESTAURANT");
   }
 
+  const dishPrice = Number(dish.price);
+  if (!Number.isFinite(dishPrice) || dishPrice <= 0) {
+    throw new Error("INVALID_DISH_PRICE");
+  }
+
   // Wave 2: restaurant availability and cart item lookup are independent.
   const [restaurant, existingItemResult] = await Promise.all([
     getRestaurantById(cart.restaurant_id),
@@ -562,9 +566,7 @@ export async function updateCartItem(
   assertDishAllowed(dish, profile);
 
   if (existingItemResult.error) {
-    throw new Error(
-      `Cart item lookup failed: ${existingItemResult.error.message}`
-    );
+    throw new Error("CART_LOOKUP_FAILED");
   }
 
   if (!existingItemResult.data) {
@@ -575,16 +577,20 @@ export async function updateCartItem(
     .from("cart_items")
     .update({
       quantity: filters.quantity,
-      unit_price: dish.price,
+      unit_price: dishPrice,
     })
     .eq("id", existingItemResult.data.id)
     .eq("cart_id", cart.id);
 
   if (error) {
-    throw new Error(
-      `Cart item update failed: ${error.message}`
-    );
+    throw new Error("CART_UPDATE_FAILED");
   }
+
+  await supabase
+    .from("carts")
+    .update({ updated_at: new Date().toISOString() })
+    .eq("id", cart.id)
+    .eq("user_id", userId);
 
   return buildCartView(cart, restaurant);
 }
@@ -600,6 +606,11 @@ export async function removeFromCart(
     throw new Error("AUTHENTICATION_REQUIRED");
   }
 
+  const parsedDishId = addToCartSchema.shape.dishId.safeParse(dishId);
+  if (!parsedDishId.success) {
+    throw new Error("DISH_ID_REQUIRED");
+  }
+
   const supabase = getSupabaseAdmin();
 
   const cart = await getActiveCart(userId);
@@ -612,16 +623,22 @@ export async function removeFromCart(
     .from("cart_items")
     .delete()
     .eq("cart_id", cart.id)
-    .eq("dish_id", dishId)
+    .eq("dish_id", parsedDishId.data)
     .select("id");
 
   if (error) {
-    throw new Error(`Cart item removal failed: ${error.message}`);
+    throw new Error("CART_REMOVE_FAILED");
   }
 
   if (!deletedItems || deletedItems.length === 0) {
     throw new Error("CART_ITEM_NOT_FOUND");
   }
+
+  await supabase
+    .from("carts")
+    .update({ updated_at: new Date().toISOString() })
+    .eq("id", cart.id)
+    .eq("user_id", userId);
 
   const [restaurant, cartItemsResult] = await Promise.all([
     getRestaurantById(cart.restaurant_id),
@@ -636,7 +653,7 @@ export async function removeFromCart(
   }
 
   if (cartItemsResult.error) {
-    throw new Error(`Cart items lookup failed: ${cartItemsResult.error.message}`);
+    throw new Error("CART_LOOKUP_FAILED");
   }
 
   return formatCartResult(cart, restaurant, cartItemsResult.data ?? []);
@@ -646,6 +663,7 @@ const KNOWN_REPLACE_CART_ERROR_CODES = [
   "AUTHENTICATION_REQUIRED",
   "INVALID_QUANTITY",
   "DISH_NOT_FOUND",
+  "INVALID_DISH_PRICE",
   "RESTAURANT_NOT_FOUND",
   "RESTAURANT_CLOSED",
   "DISH_NOT_IN_RESTAURANT",
@@ -657,7 +675,11 @@ const KNOWN_REPLACE_CART_ERROR_CODES = [
 
 function mapReplaceCartRpcError(rawMessage: string): string {
   for (const code of KNOWN_REPLACE_CART_ERROR_CODES) {
-    if (rawMessage.startsWith(code)) {
+    if (
+      rawMessage === code ||
+      rawMessage.startsWith(`${code}:`) ||
+      rawMessage.startsWith(`${code} `)
+    ) {
       return rawMessage;
     }
   }

@@ -20,6 +20,9 @@
 # next.js
 /.next/
 /.next-playwright/
+/.next-production-readiness/
+/.next-qa-build/
+/.next-final-qa/
 /out/
 
 # production

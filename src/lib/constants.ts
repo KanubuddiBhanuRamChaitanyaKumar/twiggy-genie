@@ -22,6 +22,7 @@ export const ALLERGEN_OPTIONS = [
 export const DIET_OPTIONS = [
   { value: "any", label: "Any preference" },
   { value: "veg", label: "Vegetarian" },
+  { value: "eggetarian", label: "Eggetarian" },
   { value: "nonveg", label: "Non-vegetarian" },
   { value: "jain", label: "Jain" },
 ] as const;

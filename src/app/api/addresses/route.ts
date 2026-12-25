@@ -1,6 +1,6 @@
 
 import { NextResponse } from "next/server";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 
 import {
   createAddress,
@@ -41,7 +41,10 @@ export async function GET(request: Request) {
       message === "AUTHENTICATION_REQUIRED" ? 401 : 500;
 
     return NextResponse.json(
-      { success: false, error: message },
+      {
+        success: false,
+        error: status === 401 ? "AUTHENTICATION_REQUIRED" : "ADDRESS_LOOKUP_FAILED",
+      },
       { status }
     );
   }
@@ -50,9 +53,16 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
 
-    const address = await createAddress(user.id, body);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { success: false, error: "INVALID_REQUEST" },
+        { status: 400 }
+      );
+    }
+
+    const address = await createAddress(user.id, body as Parameters<typeof createAddress>[1]);
 
     return NextResponse.json(
       {
@@ -62,20 +72,26 @@ export async function POST(request: Request) {
       { status: 201 }
     );
   } catch (error) {
+    if (error instanceof ZodError) {
+      return NextResponse.json(
+        { success: false, error: "INVALID_REQUEST" },
+        { status: 400 }
+      );
+    }
+
     const message =
       error instanceof Error
         ? error.message
         : "ADDRESS_CREATE_FAILED";
 
     const status =
-      message === "AUTHENTICATION_REQUIRED"
-        ? 401
-        : error instanceof ZodError
-          ? 400
-          : 500;
+      message === "AUTHENTICATION_REQUIRED" ? 401 : 500;
 
     return NextResponse.json(
-      { success: false, error: message },
+      {
+        success: false,
+        error: status === 401 ? "AUTHENTICATION_REQUIRED" : "ADDRESS_CREATE_FAILED",
+      },
       { status }
     );
   }
@@ -92,6 +108,16 @@ export async function DELETE(request: Request) {
         {
           success: false,
           error: "ADDRESS_ID_REQUIRED",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (!z.string().uuid().safeParse(addressId).success) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "INVALID_ADDRESS_ID",
         },
         { status: 400 }
       );
@@ -114,12 +140,19 @@ export async function DELETE(request: Request) {
         ? 401
         : message === "ADDRESS_NOT_FOUND"
           ? 404
-          : 500;
+          : message === "INVALID_ADDRESS_ID"
+            ? 400
+            : 500;
+
+    const safeError =
+      status === 401 || status === 404 || status === 400
+        ? message
+        : "ADDRESS_DELETE_FAILED";
 
     return NextResponse.json(
       {
         success: false,
-        error: message,
+        error: safeError,
       },
       { status }
     );

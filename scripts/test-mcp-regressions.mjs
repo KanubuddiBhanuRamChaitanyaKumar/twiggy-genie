@@ -228,6 +228,7 @@ function makeQueryBuilder(table) {
   let pendingInsert = null;
   let orderSpec = null;
   let limitCount = null;
+  let rangeSpec = null;
   let isHeadCount = false;
 
   const getSourceRows = () => {
@@ -303,6 +304,9 @@ function makeQueryBuilder(table) {
     if (limitCount !== null) {
       rows = rows.slice(0, limitCount);
     }
+    if (rangeSpec !== null) {
+      rows = rows.slice(rangeSpec[0], rangeSpec[1] + 1);
+    }
     if (isHeadCount) {
       return { count: rows.length, data: null, error: null };
     }
@@ -351,6 +355,10 @@ function makeQueryBuilder(table) {
       limitCount = n;
       return builder;
     },
+    range(fromIdx, toIdx) {
+      rangeSpec = [fromIdx, toIdx];
+      return builder;
+    },
     async maybeSingle() {
       const res = await execute();
       if (res.error) return res;
@@ -372,6 +380,17 @@ function makeQueryBuilder(table) {
 }
 
 const mockAdminClient = {
+  auth: {
+    async getUser(token) {
+      if (token === "valid-user-a-token") {
+        return { data: { user: { id: TEST_USER_A } }, error: null };
+      }
+      if (token === "valid-user-b-token") {
+        return { data: { user: { id: TEST_USER_B } }, error: null };
+      }
+      return { data: { user: null }, error: { message: "Invalid JWT" } };
+    },
+  },
   from(table) {
     return makeQueryBuilder(table);
   },
@@ -381,6 +400,80 @@ const mockAdminClient = {
     if (typeof mockState.rpcOverride === "function") {
       const override = await mockState.rpcOverride(fnName, params);
       if (override !== undefined) return override;
+    }
+
+    if (fnName === "replace_cart_atomic") {
+      const { p_user_id: userId, p_dish_id: dishId, p_quantity: quantity } = params;
+      return withUserLock(userId, async () => {
+        if (!userId) return { data: null, error: { message: "AUTHENTICATION_REQUIRED" } };
+        if (!quantity || quantity < 1 || quantity > 50) {
+          return { data: null, error: { message: "INVALID_QUANTITY" } };
+        }
+        const dish = mockState.dishes.find((d) => d.id === dishId);
+        if (!dish) return { data: null, error: { message: "DISH_NOT_FOUND" } };
+        if (dish.price === null || dish.price === undefined || Number(dish.price) <= 0) {
+          return { data: null, error: { message: "INVALID_DISH_PRICE" } };
+        }
+        const restaurant = mockState.restaurants.find((r) => r.id === dish.restaurant_id);
+        if (!restaurant) return { data: null, error: { message: "RESTAURANT_NOT_FOUND" } };
+        if (!restaurant.is_open) return { data: null, error: { message: "RESTAURANT_CLOSED" } };
+        const profile = mockState.profiles.get(userId);
+        if (!profile) return { data: null, error: { message: "PROFILE_NOT_FOUND" } };
+        const diet = profile.diet ?? "any";
+        if (diet === "veg" && dish.veg_type !== "veg") {
+          return {
+            data: null,
+            error: { message: `DIET_VIOLATION: Dish "${dish.name}" is not vegetarian.` },
+          };
+        }
+        if (diet === "jain" && (dish.veg_type !== "veg" || !dish.jain_friendly)) {
+          return {
+            data: null,
+            error: { message: `JAIN_DIET_VIOLATION: Dish "${dish.name}" is not Jain-friendly.` },
+          };
+        }
+        const blocked = new Set((profile.allergens ?? []).map((a) => String(a).toLowerCase()));
+        const conflicts = (dish.allergens ?? []).filter((a) =>
+          blocked.has(String(a).toLowerCase())
+        );
+        if (conflicts.length > 0) {
+          return {
+            data: null,
+            error: {
+              message: `ALLERGEN_VIOLATION: Dish "${dish.name}" contains ${conflicts.join(", ")}.`,
+            },
+          };
+        }
+        let cart = mockState.carts.get(userId);
+        if (!cart || cart.status !== "active") {
+          cart = {
+            id: TEST_CART_ID,
+            user_id: userId,
+            restaurant_id: restaurant.id,
+            status: "active",
+            updated_at: new Date().toISOString(),
+          };
+          mockState.carts.set(userId, cart);
+        } else {
+          for (const conf of mockState.confirmations.values()) {
+            if (conf.cart_id === cart.id && !conf.consumed_at) {
+              conf.expires_at = new Date(Date.now() - 1000).toISOString();
+            }
+          }
+          cart.restaurant_id = restaurant.id;
+          cart.updated_at = new Date().toISOString();
+        }
+        const itemMap = new Map();
+        itemMap.set(dish.id, {
+          id: `ci-${mockState.nextSeq++}`,
+          cart_id: cart.id,
+          dish_id: dish.id,
+          quantity,
+          unit_price: Number(dish.price),
+        });
+        mockState.cartItems.set(cart.id, itemMap);
+        return { data: buildCartSnapshot(cart, restaurant), error: null };
+      });
     }
 
     if (fnName === "approve_order_cancellation") {
@@ -543,11 +636,25 @@ globalThis.__TWIGGY_MOCK_ADMIN__ = mockAdminClient;
 // Resolve Next.js `@/` alias, stub `server-only`, and substitute `@/lib/supabase/admin` with our in-memory mock.
 const mockAdminUrl = "data:text/javascript,export function getSupabaseAdmin() { return globalThis.__TWIGGY_MOCK_ADMIN__; }";
 const serverOnlyStubUrl = "data:text/javascript,export {};";
+const nextServerStubUrl = `data:text/javascript,${encodeURIComponent(`
+export class NextRequest extends Request {}
+export const NextResponse = {
+  json(body, init = {}) {
+    return new Response(JSON.stringify(body), {
+      status: init.status ?? 200,
+      headers: { "content-type": "application/json", ...(init.headers ?? {}) },
+    });
+  },
+};
+`)}`;
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === "server-only") {
       return { url: serverOnlyStubUrl, shortCircuit: true };
+    }
+    if (specifier === "next/server") {
+      return { url: nextServerStubUrl, shortCircuit: true };
     }
     if (specifier === "@/lib/supabase/admin") {
       return { url: mockAdminUrl, shortCircuit: true };
@@ -586,6 +693,11 @@ registerHooks({
 
 const { createMcpServer } = await import("@/lib/mcp/server");
 const {
+  POST: mcpRoutePOST,
+  GET: mcpRouteGET,
+  DELETE: mcpRouteDELETE,
+} = await import("@/app/mcp/route");
+const {
   searchRestaurantsOutputSchema,
   getMenuOutputSchema,
   cartOutputSchema,
@@ -593,7 +705,7 @@ const {
   orderMutationOutputSchema,
   trackOrderOutputSchema,
 } = await import("@/lib/mcp/output-schemas");
-const { addToCart } = await import("@/lib/domain/cart.service");
+const { addToCart, replaceCart } = await import("@/lib/domain/cart.service");
 const { cancelOrderViaMcp } = await import("@/lib/domain/order.service");
 const { approveOrderCancellation } = await import("@/lib/domain/approval.service");
 const { cancelOrderSchema, previewOrderSchema } = await import("@/lib/validation/schemas");
@@ -1124,4 +1236,260 @@ test("Conversation-quality reference guards regression check", () => {
   ]);
   assert.equal(normalized.length, 2);
   assert.equal(normalized[0].parts.length, 2);
+});
+
+test("Audit regressions: DB error sanitization and hardening migration invariants", async () => {
+  mockState.rpcOverride = (fnName) => {
+    if (fnName === "approve_order_cancellation") {
+      return { data: null, error: { message: 'relation "public.secret_orders" does not exist' } };
+    }
+    return undefined;
+  };
+  await assert.rejects(
+    () => approveOrderCancellation(TEST_USER_A, TEST_ORDER_ID),
+    /^Error: CANCELLATION_APPROVAL_FAILED$/
+  );
+  mockState.rpcOverride = null;
+
+  const hardeningSql = fs.readFileSync(
+    path.join(projectRoot, "supabase/migrations/20261225000000_cart_and_approval_hardening.sql"),
+    "utf8"
+  );
+  assert.match(hardeningSql, /SET search_path = public, pg_temp/);
+  assert.match(hardeningSql, /v_dish\.price IS NULL OR v_dish\.price <= 0/);
+  assert.match(hardeningSql, /NOT IN \('PLACED', 'CONFIRMED', 'PREPARING'\)/);
+  const orderLockIdx = hardeningSql.indexOf("-- Lock order row first to match approve_order_cancellation");
+  const approvalLockIdx = hardeningSql.indexOf("FROM public.order_cancellation_approvals\n  WHERE id = p_approval_id", orderLockIdx);
+  assert.ok(orderLockIdx > -1 && approvalLockIdx > orderLockIdx);
+});
+
+test("MCP HTTP endpoint enforces Bearer auth and stateless method restrictions", async () => {
+  const unauthRequests = [
+    new Request("http://localhost/mcp", { method: "POST" }),
+    new Request("http://localhost/mcp", {
+      method: "POST",
+      headers: { authorization: "Basic abc123" },
+    }),
+    new Request("http://localhost/mcp", {
+      method: "POST",
+      headers: { authorization: "Bearer   " },
+    }),
+    new Request("http://localhost/mcp", {
+      method: "POST",
+      headers: { authorization: "Bearer invalid-token" },
+    }),
+  ];
+  for (const req of unauthRequests) {
+    const res = await mcpRoutePOST(req);
+    assert.equal(res.status, 401);
+    const body = await res.json();
+    assert.deepEqual(body, { error: "AUTHENTICATION_REQUIRED" });
+  }
+
+  const unauthGet = await mcpRouteGET(new Request("http://localhost/mcp", { method: "GET" }));
+  assert.equal(unauthGet.status, 401);
+  const unauthDelete = await mcpRouteDELETE(new Request("http://localhost/mcp", { method: "DELETE" }));
+  assert.equal(unauthDelete.status, 401);
+
+  const authGet = await mcpRouteGET(
+    new Request("http://localhost/mcp", {
+      method: "GET",
+      headers: { authorization: "Bearer valid-user-a-token" },
+    })
+  );
+  assert.equal(authGet.status, 405);
+  assert.equal(authGet.headers.get("Allow"), "POST");
+
+  const authPost = await mcpRoutePOST(
+    new Request("http://localhost/mcp", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer valid-user-a-token",
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/list",
+        params: {},
+      }),
+    })
+  );
+  assert.equal(authPost.status, 200);
+  const rpcJson = await authPost.json();
+  assert.equal(rpcJson.result?.tools?.length, 8);
+});
+
+test("replaceCart enforces atomicity, Jain diet, allergen restrictions, and open status", async () => {
+  // Seed initial cart from R001 for User A (veg, avoids peanut).
+  await addToCart(TEST_USER_A, { dishId: "D0001", quantity: 1 });
+
+  // Add a peanut-containing dish and a non-Jain veg dish + closed restaurant dish.
+  mockState.restaurants.push({
+    id: "R003",
+    name: "Closed Bistro",
+    city: "Bengaluru",
+    cuisine: "North Indian",
+    description: null,
+    latitude: 12.97,
+    longitude: 77.59,
+    rating: 4.1,
+    open_hours: "09:00-22:00",
+    is_open: false,
+    price_band: 2,
+  });
+  mockState.dishes.push(
+    {
+      id: "D0090",
+      restaurant_id: "R002",
+      name: "Peanut Masala Curry",
+      description: "Contains peanut",
+      price: 240,
+      veg_type: "veg",
+      jain_friendly: false,
+      allergens: ["peanut"],
+      spice_level: 3,
+      prep_minutes: 15,
+      rating: 4.4,
+    },
+    {
+      id: "D0091",
+      restaurant_id: "R003",
+      name: "Closed Kitchen Paneer",
+      description: "Closed",
+      price: 260,
+      veg_type: "veg",
+      jain_friendly: true,
+      allergens: [],
+      spice_level: 2,
+      prep_minutes: 20,
+      rating: 4.2,
+    },
+    {
+      id: "D0092",
+      restaurant_id: "R002",
+      name: "Coastal Veg Thali",
+      description: "Fresh veg",
+      price: 280,
+      veg_type: "veg",
+      jain_friendly: true,
+      allergens: [],
+      spice_level: 1,
+      prep_minutes: 20,
+      rating: 4.7,
+    }
+  );
+
+  // Allergen violation must fail and keep the existing R001 cart intact.
+  await assert.rejects(
+    () => replaceCart(TEST_USER_A, { dishId: "D0090", quantity: 1 }),
+    /ALLERGEN_VIOLATION/
+  );
+  assert.equal(mockState.carts.get(TEST_USER_A)?.restaurant_id, "R001");
+
+  // Closed restaurant must fail and keep the existing R001 cart intact.
+  await assert.rejects(
+    () => replaceCart(TEST_USER_A, { dishId: "D0091", quantity: 1 }),
+    /RESTAURANT_CLOSED/
+  );
+  assert.equal(mockState.carts.get(TEST_USER_A)?.restaurant_id, "R001");
+
+  // Jain diet violation must fail closed for a Jain profile.
+  mockState.profiles.set(TEST_USER_A, {
+    diet: "jain",
+    allergens: [],
+    default_budget: 500,
+  });
+  await assert.rejects(
+    () => replaceCart(TEST_USER_A, { dishId: "D0001", quantity: 1 }),
+    /JAIN_DIET_VIOLATION/
+  );
+
+  // Valid Jain-friendly dish from another open restaurant replaces the cart atomically.
+  const replaced = await replaceCart(TEST_USER_A, { dishId: "D0092", quantity: 2 });
+  assert.equal(replaced.restaurantId, "R002");
+  assert.equal(replaced.itemCount, 2);
+  assert.equal(replaced.subtotal, 560);
+});
+
+test("MCP handles empty carts safely on view_cart and preview_order", async () => {
+  await withMcpClient(TEST_USER_A, async (client) => {
+    // Case 1: no active cart row yet -> fails closed with ACTIVE_CART_NOT_FOUND.
+    const noCartView = await client.callTool({ name: "view_cart", arguments: {} });
+    assert.equal(noCartView.isError, true);
+    assert.match(noCartView.content?.[0]?.text ?? "", /ACTIVE_CART_NOT_FOUND/);
+
+    const noCartPreview = await client.callTool({
+      name: "preview_order",
+      arguments: { addressId: TEST_ADDR_ID },
+    });
+    assert.equal(noCartPreview.isError, true);
+    assert.match(noCartPreview.content?.[0]?.text ?? "", /ACTIVE_CART_NOT_FOUND/);
+
+    // Case 2: active cart row exists with 0 items -> view_cart returns empty snapshot, preview_order rejects.
+    mockState.carts.set(TEST_USER_A, {
+      id: TEST_CART_ID,
+      user_id: TEST_USER_A,
+      restaurant_id: "R001",
+      status: "active",
+      updated_at: new Date().toISOString(),
+    });
+    mockState.cartItems.set(TEST_CART_ID, new Map());
+
+    const emptyView = await client.callTool({ name: "view_cart", arguments: {} });
+    const cartPayload = parseStructured(emptyView);
+    assert.equal(cartPayload.itemCount, 0);
+    assert.equal(cartPayload.subtotal, 0);
+    assert.deepEqual(cartPayload.items, []);
+
+    const emptyPreview = await client.callTool({
+      name: "preview_order",
+      arguments: { addressId: TEST_ADDR_ID },
+    });
+    assert.equal(emptyPreview.isError, true);
+    assert.match(emptyPreview.content?.[0]?.text ?? "", /CART_IS_EMPTY/);
+  });
+});
+
+test("MCP search_restaurants diet filter paginates past PostgREST 1,000-row cap", async () => {
+  mockState.restaurants = Array.from({ length: 2 }, (_, i) => ({
+    id: i === 0 ? "R001" : "R002",
+    name: i === 0 ? "First Kitchen" : "PastCap Kitchen",
+    city: "Bengaluru",
+    cuisine: "South Indian",
+    description: "Test restaurant",
+    latitude: 12.97,
+    longitude: 77.59,
+    rating: i === 0 ? 4.8 : 4.5,
+    open_hours: "09:00-22:00",
+    is_open: true,
+    price_band: 2,
+  }));
+
+  // 1,050 veg dishes: first 1,000 belong to R001, last 50 belong to R002 (past PostgREST's 1,000-row limit).
+  mockState.dishes = Array.from({ length: 1050 }, (_, i) => ({
+    id: `D${String(i + 1).padStart(4, "0")}`,
+    restaurant_id: i < 1000 ? "R001" : "R002",
+    name: `Veg Dish ${i + 1}`,
+    description: "Veg item",
+    price: 150,
+    veg_type: "veg",
+    jain_friendly: true,
+    allergens: [],
+    spice_level: 1,
+    prep_minutes: 15,
+    rating: 4.5,
+  }));
+
+  await withMcpClient(TEST_USER_A, async (client) => {
+    const res = await client.callTool({
+      name: "search_restaurants",
+      arguments: { city: "Bengaluru", diet: "veg", limit: 10, offset: 0 },
+    });
+    const parsed = parseStructured(res);
+    assert.equal(parsed.pagination.total, 2);
+    const ids = parsed.restaurants.map((r) => r.id).sort();
+    assert.deepEqual(ids, ["R001", "R002"]);
+  });
 });

@@ -93,6 +93,7 @@ export type GenieAgentMetrics = {
 
 export type GenieChatRequest = {
   messages: GenieMessage[];
+  stream?: boolean;
   context?: {
     city?: string;
     selectedAddressId?: string;
@@ -101,6 +102,19 @@ export type GenieChatRequest = {
     sessionMemory?: GenieSessionMemory;
   };
 };
+
+export type GenieStreamEvent =
+  | { type: "status"; message: string }
+  | {
+      type: "tool";
+      phase: "start" | "result";
+      name: string;
+      status?: GenieToolEvent["status"];
+      summary: string;
+    }
+  | { type: "delta"; text: string }
+  | { type: "done"; payload: GenieChatResponse }
+  | { type: "error"; error: string };
 
 export type GenieChatResponse = {
   success: true;

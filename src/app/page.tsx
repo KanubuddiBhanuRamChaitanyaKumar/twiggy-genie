@@ -98,6 +98,15 @@ const CITIES = [
   "Pune",
 ];
 
+const CITY_DEFAULT_COORDS: Record<string, { lat: string; lng: string }> = {
+  Bengaluru: { lat: "12.9716", lng: "77.5946" },
+  Mumbai: { lat: "19.0760", lng: "72.8777" },
+  Delhi: { lat: "28.6139", lng: "77.2090" },
+  Hyderabad: { lat: "17.3850", lng: "78.4867" },
+  Chennai: { lat: "13.0827", lng: "80.2707" },
+  Pune: { lat: "18.5204", lng: "73.8567" },
+};
+
 const ALLERGENS = [
   "dairy",
   "egg",
@@ -601,18 +610,28 @@ export default function Home() {
       setUser(null);
       setCart(null);
       setCartError("");
+      setRestaurants([]);
+      setSelectedRestaurant(null);
+      setDishes([]);
+      setSearch("");
       setRestaurantsError("");
       setMenuError("");
       setPendingDishId(null);
       setPendingDishIds(new Set());
       setIsCartSyncing(false);
       setReplaceTarget(null);
+      setProfileDiet("any");
+      setProfileAllergens([]);
+      setBudget("2000");
+      setProfileCity("Bengaluru");
       setAddresses([]);
+      setSelectedAddressId("");
       setPreview(null);
       setConfirmOrderDialogOpen(false);
       setActiveOrder(null);
       setOrdersError("");
       setTracking(null);
+      setActiveTab("discover");
       setNotice("You have been logged out.");
     } catch (err) {
       setError(formatUserError(err, "Logout failed. Please try again."));
@@ -1001,6 +1020,8 @@ export default function Home() {
       });
 
       await loadAccountData();
+      setPreview(null);
+      setConfirmOrderDialogOpen(false);
       setNotice("Your food preferences have been saved.");
     } catch (err) {
       setError(formatUserError(err, "Profile save failed. Please try again."));
@@ -1031,6 +1052,8 @@ export default function Home() {
 
       await loadAccountData();
       setSelectedAddressId(result.address.id);
+      setPreview(null);
+      setConfirmOrderDialogOpen(false);
       setShowAddressForm(false);
       setAddressLine("");
       setPostalCode("");
@@ -1050,6 +1073,8 @@ export default function Home() {
         method: "DELETE",
       });
       await loadAccountData();
+      setPreview(null);
+      setConfirmOrderDialogOpen(false);
       setNotice("Address removed.");
     } catch (err) {
       setError(
@@ -1419,6 +1444,7 @@ export default function Home() {
                     options={[
                       { value: "any", label: "No restriction" },
                       { value: "veg", label: "Vegetarian" },
+                      { value: "eggetarian", label: "Eggetarian" },
                       { value: "nonveg", label: "Non-vegetarian" },
                       { value: "jain", label: "Jain" },
                     ]}
@@ -1623,7 +1649,15 @@ export default function Home() {
                     <Select
                       label="City"
                       value={addressCity}
-                      onChange={(e) => setAddressCity(e.target.value)}
+                      onChange={(e) => {
+                        const nextCity = e.target.value;
+                        setAddressCity(nextCity);
+                        const coords = CITY_DEFAULT_COORDS[nextCity];
+                        if (coords) {
+                          setLatitude(coords.lat);
+                          setLongitude(coords.lng);
+                        }
+                      }}
                       options={CITIES.map((item) => ({
                         value: item,
                         label: item,
@@ -1737,7 +1771,7 @@ export default function Home() {
           setActiveTab("cart");
         }}
         onTrackOrder={async (orderId) => {
-          setActiveOrder({ orderId, status: "placed" });
+          setActiveOrder({ orderId, status: "PLACED" });
           setActiveTab("orders");
           await trackOrder(orderId);
         }}

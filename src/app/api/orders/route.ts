@@ -15,9 +15,13 @@ export async function GET() {
     const message =
       error instanceof Error ? error.message : "ORDER_HISTORY_FAILED";
 
+    const status = message === "AUTHENTICATION_REQUIRED" ? 401 : 500;
+    const safeError =
+      status === 401 ? "AUTHENTICATION_REQUIRED" : "ORDER_HISTORY_FAILED";
+
     return NextResponse.json(
-      { success: false, error: message },
-      { status: 400 }
+      { success: false, error: safeError },
+      { status }
     );
   }
 }

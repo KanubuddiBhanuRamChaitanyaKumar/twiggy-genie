@@ -52,11 +52,15 @@ export async function POST(request: Request, context: RouteContext) {
     const message =
       error instanceof Error ? error.message : "CANCELLATION_APPROVAL_FAILED";
 
-    const status = message.includes("AUTHENTICATION_REQUIRED")
+    const status = message === "AUTHENTICATION_REQUIRED"
       ? 401
-      : message.includes("ORDER_NOT_FOUND")
+      : message === "ORDER_NOT_FOUND"
         ? 404
-        : 400;
+        : message === "ORDER_CANCELLATION_APPROVAL_UNAVAILABLE"
+          ? 503
+          : message === "CANCELLATION_APPROVAL_FAILED"
+            ? 500
+            : 400;
 
     return NextResponse.json({ success: false, error: message }, { status });
   }

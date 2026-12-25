@@ -7,6 +7,7 @@ import { requireUser } from "@/lib/domain/auth.service";
 const CLIENT_ERROR_PREFIXES = [
   "INVALID_QUANTITY",
   "DISH_NOT_FOUND",
+  "INVALID_DISH_PRICE",
   "RESTAURANT_NOT_FOUND",
   "RESTAURANT_CLOSED",
   "DISH_NOT_IN_RESTAURANT",

@@ -1443,6 +1443,15 @@ for (const scenario of scenarios) {
 const total = results.length;
 const passedCount = results.filter((r) => r.passed).length;
 const completedCount = results.filter((r) => r.completed).length;
+const rateLimitedCount = results.filter((r) =>
+  r.failures.some((f) => f.includes("GENIE_RATE_LIMITED") || f.includes("429"))
+).length;
+const skippedCount = 0;
+const failedNonRateLimitCount = results.filter(
+  (r) =>
+    !r.passed &&
+    !r.failures.some((f) => f.includes("GENIE_RATE_LIMITED") || f.includes("429"))
+).length;
 const totalViolations = results.reduce((s, r) => s + r.constraintViolations.length, 0);
 const totalUnauthorized = results.reduce((s, r) => s + r.unauthorizedActions.length, 0);
 const avgToolCalls = total
@@ -1460,6 +1469,10 @@ const summary = {
   extendedIntents: results.filter((r) => r.source === "extended").length,
   passed: passedCount,
   failed: total - passedCount,
+  completed: completedCount,
+  rateLimited: rateLimitedCount,
+  skipped: skippedCount,
+  failedNonRateLimit: failedNonRateLimitCount,
   accuracyPct: total ? Number(((passedCount / total) * 100).toFixed(1)) : 0,
   completionRatePct: total ? Number(((completedCount / total) * 100).toFixed(1)) : 0,
   constraintViolations: totalViolations,

@@ -33,6 +33,7 @@ function StatusGlyph({
   className?: string;
 }) {
   switch (status.toUpperCase()) {
+    case "ACCEPTED":
     case "CONFIRMED":
     case "PLACED":
       return <ClipboardCheck aria-hidden="true" className={className} />;

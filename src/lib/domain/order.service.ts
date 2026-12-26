@@ -6,6 +6,7 @@ import { viewCart } from "@/lib/domain/cart.service";
 import { getRestaurantById } from "@/lib/domain/restaurant.service";
 import { getDishById } from "@/lib/domain/menu.service";
 import { calculateDeliveryEta } from "@/lib/domain/eta.service";
+import { advanceOrderIfDue } from "@/lib/domain/order-simulator.service";
 import {
   assertCartSafe,
   checkCartBudget,
@@ -332,6 +333,30 @@ export async function placeOrder(
   const filters = placeOrderSchema.parse(input);
   const supabase = getSupabaseAdmin();
 
+  // Defense-in-depth server-side closed-restaurant guard: verify the live
+  // restaurant referenced by this user's confirmation snapshot is still open
+  // before invoking place_order_atomic (never trust UI or preview-time state).
+  if (typeof supabase.from === "function") {
+    const { data: confRow, error: confError } = await supabase
+      .from("order_confirmations")
+      .select("snapshot")
+      .eq("id", filters.confirmationId)
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    if (!confError && confRow) {
+      const snapshotRestId = (
+        confRow.snapshot as { restaurant_id?: unknown } | null
+      )?.restaurant_id;
+      if (typeof snapshotRestId === "string" && snapshotRestId.trim()) {
+        const restaurant = await getRestaurantById(snapshotRestId);
+        if (!restaurant || !restaurant.is_open) {
+          throw new Error("RESTAURANT_CLOSED");
+        }
+      }
+    }
+  }
+
   const { data, error } = await supabase.rpc(
     "place_order_atomic",
     {
@@ -378,7 +403,7 @@ export async function trackOrder(
 
   const supabase = getSupabaseAdmin();
 
-  const { data: order, error } = await supabase
+  const { data: initialOrder, error } = await supabase
     .from("orders")
     .select(
       "id, restaurant_id, status, subtotal, delivery_fee, total_amount, estimated_delivery, created_at, updated_at"
@@ -391,8 +416,29 @@ export async function trackOrder(
     throw new Error("ORDER_TRACKING_FAILED");
   }
 
-  if (!order) {
+  if (!initialOrder) {
     throw new Error("ORDER_NOT_FOUND");
+  }
+
+  // Automatic lifecycle progression for eligible orders owned by this user.
+  let order = initialOrder;
+  try {
+    const step = await advanceOrderIfDue(parsedOrderId.data);
+    if (step.advanced) {
+      const { data: refreshedOrder } = await supabase
+        .from("orders")
+        .select(
+          "id, restaurant_id, status, subtotal, delivery_fee, total_amount, estimated_delivery, created_at, updated_at"
+        )
+        .eq("id", parsedOrderId.data)
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (refreshedOrder) {
+        order = refreshedOrder;
+      }
+    }
+  } catch {
+    // Non-fatal: still return the latest persisted order snapshot.
   }
 
   const { data: events, error: eventError } = await supabase
@@ -649,5 +695,34 @@ export async function listOrders(userId: string) {
     throw new Error("ORDER_HISTORY_FAILED");
   }
 
-  return data ?? [];
+  const orders = data ?? [];
+  const activeIds = orders
+    .filter((o) => {
+      const st = String(o.status ?? "").toUpperCase();
+      return st !== "DELIVERED" && st !== "CANCELLED";
+    })
+    .slice(0, 5)
+    .map((o) => String(o.id));
+
+  if (activeIds.length > 0) {
+    const results = await Promise.allSettled(
+      activeIds.map((id) => advanceOrderIfDue(id))
+    );
+    const anyAdvanced = results.some(
+      (r) => r.status === "fulfilled" && r.value.advanced
+    );
+    if (anyAdvanced) {
+      const { data: refreshed } = await supabase
+        .from("orders")
+        .select(
+          "id, restaurant_id, status, subtotal, delivery_fee, total_amount, estimated_delivery, created_at, updated_at"
+        )
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false })
+        .limit(20);
+      if (refreshed) return refreshed;
+    }
+  }
+
+  return orders;
 }

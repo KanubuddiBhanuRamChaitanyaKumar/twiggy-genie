@@ -1,19 +1,22 @@
 # Twiggy Genie — Architecture
 
-Twiggy Genie is a diet-aware, allergen-conscious Indian food discovery and ordering application built with Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Supabase (Auth + PostgreSQL + RPCs), Gemini (server-only agent), and a stateless Streamable HTTP MCP endpoint.
+Twiggy Genie is a diet-aware, allergen-conscious Indian food discovery and ordering platform built with Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Supabase (Auth + PostgreSQL + `SECURITY DEFINER` RPCs), server-side Gemini, and a stateless Streamable HTTP MCP server.
 
 ## High-Level Architecture
 
 ```mermaid
 flowchart LR
   User["Browser (Desktop / Mobile)"]
+  ExtMCP["External MCP Client / Inspector"]
   NextUI["Next.js App Router UI (src/app/page.tsx)"]
   RestAPI["REST API Routes (src/app/api/*)"]
-  GenieAPI["POST /api/genie (Rate-limited Agent)"]
+  GenieAPI["POST /api/genie (Rate-limited SSE Agent)"]
   McpHTTP["POST /mcp (Stateless Streamable HTTP)"]
+  CronAPI["GET/POST /api/internal/advance-orders (CRON_SECRET)"]
   Agent["Gemini Agent (src/lib/ai/gemini-agent.ts)"]
   McpServer["MCP Server (8 Tools, src/lib/mcp/server.ts)"]
   Domain["Domain Services (src/lib/domain/*)"]
+  Sim["Order Lifecycle Simulator (order-simulator.service.ts)"]
   Safety["Safety & Guards (safety.service.ts, reference-guards.ts)"]
   Supabase["Supabase (Auth + Postgres + SECURITY DEFINER RPCs)"]
   Gemini["Gemini API (Server-only)"]
@@ -21,76 +24,109 @@ flowchart LR
   User --> NextUI
   NextUI --> RestAPI
   NextUI --> GenieAPI
+  ExtMCP --> McpHTTP
   GenieAPI --> Agent
   Agent --> Gemini
   Agent --> McpServer
   McpHTTP --> McpServer
+  CronAPI --> Sim
   RestAPI --> Domain
   McpServer --> Domain
   Domain --> Safety
+  Domain --> Sim
+  Sim --> Supabase
   Domain --> Supabase
   McpHTTP --> Supabase
 ```
 
-## Key Layers
+## Component Responsibilities
 
 1. **Web Client (`src/app/`, `src/components/`)**
-   - Single-shell authenticated flow across Explore (`DiscoverView`), Menu (`MenuView`), Cart & Checkout Preview (`CartView`, `CheckoutPreviewView`), Orders (`OrdersView`), Profile & Addresses, and the slide-over `GenieDrawer`.
-   - Optimistic FIFO cart queue (`src/lib/cart-optimistic.ts`) reconciles server responses and drops dependent edits when an atomic operation fails.
-   - `ReplaceCartDialog` gates cross-restaurant replacement (`NO` preserves cart; `YES, CLEAR CART` calls `POST /api/cart/replace`).
-   - `src/lib/dish-images.ts` maps base dish names to dedicated `public/images/dishes/*.jpg` assets; `src/lib/restaurant-images.ts` maps only verified restaurant IDs to `public/images/restaurants/RXXX.jpg` with tonal fallbacks for any unmapped ID.
+   - Single-shell authenticated workspace across Discover (`DiscoverView`), Menu (`MenuView`), Cart & Checkout Preview (`CartView`, `CheckoutPreviewView`), Orders (`OrdersView`, `ActiveOrderHero`, `DeliveryTracker`), Profile & Addresses, and the slide-over `GenieDrawer`.
+   - Optimistic FIFO cart mutation queue (`src/lib/cart-optimistic.ts`) with rollback and authoritative reconciliation.
+   - `ReplaceCartDialog` gates cross-restaurant replacement (`POST /api/cart/replace`).
+   - `DeliveryTracker` and `ActiveOrderHero` recognize both `ACCEPTED` (emitted by `advance_order_status_atomic`) and legacy `CONFIRMED` statuses seamlessly.
+   - Static verified imagery: `47/47` dish assets (`src/lib/dish-images.ts`) and `120/120` restaurant photos (`src/lib/restaurant-images.ts`).
 
 2. **REST API (`src/app/api/`)**
-   - Cookie-authenticated Supabase Auth routes for `/api/auth/*`, `/api/profile`, `/api/addresses`, `/api/cart`, `/api/cart/replace`, `/api/orders`, `/api/orders/preview`, `/api/orders/approve`, `/api/orders/place`, `/api/orders/[orderId]/track`, `/api/orders/[orderId]/cancel`, `/api/orders/[orderId]/cancel/approve`, and `/api/genie`.
-   - Public read-only catalog endpoints: `/api/restaurants` (escaping LIKE wildcards and paginating diet filters past PostgREST's 1,000-row cap) and `/api/restaurants/[restaurantId]/menu`.
-   - Input validation via Zod (`src/lib/validation/schemas.ts`), safe JSON parsing, UUID checks, explicit `401`/`400`/`404`/`503` mapping, and sanitized `500` error codes.
+   - Cookie-authenticated routes for `/api/auth/*`, `/api/profile`, `/api/profile/memory`, `/api/addresses`, `/api/cart`, `/api/cart/replace`, `/api/orders`, `/api/orders/preview`, `/api/orders/place`, `/api/orders/[orderId]/track`, `/api/orders/[orderId]/stream`, `/api/orders/[orderId]/cancel`, `/api/group-orders/*`, and `/api/genie`.
+   - Dual-auth (cookie session **or** `Authorization: Bearer <token>`) approval endpoints: `POST /api/orders/approve` and `POST /api/orders/[orderId]/cancel/approve` (via `requireUserFromRequest`).
+   - Public catalog endpoints: `/api/restaurants`, `/api/restaurants/[restaurantId]/menu`, `/api/suggestions/context`.
+   - Rate-limited evaluation provisioning endpoint: `POST /api/eval/token` (accepts flat or `{ profile: ... }`, seeds a synthetic default address, returns `{ token }`).
+   - `CRON_SECRET`-authenticated internal sweep endpoint: `GET/POST /api/internal/advance-orders` (fails closed with `503` if unset/weak, `401` if invalid).
 
-3. **MCP Server & External Endpoint (`src/lib/mcp/server.ts`, `src/app/mcp/route.ts`)**
-   - Stateless Streamable HTTP (`sessionIdGenerator: undefined`, `enableJsonResponse: true`) requiring independent `Authorization: Bearer <supabase_access_token>` on `POST`, `GET`, and `DELETE`.
-   - Returns `401` on missing/invalid tokens and `405` (`Allow: POST`) for authenticated `GET`/`DELETE`.
-   - Registers 8 tools with structured Zod output schemas:
+3. **MCP Server & Transport (`src/lib/mcp/server.ts`, `src/app/mcp/route.ts`)**
+   - Stateless Streamable HTTP (`sessionIdGenerator: undefined`, `enableJsonResponse: true`), excluded from `src/proxy.ts` cookie middleware.
+   - Independent Bearer JWT verification via `getSupabaseAdmin().auth.getUser(token)` on `POST`, `GET`, and `DELETE` (`401` if invalid/missing; `405 Allow: POST` on authenticated `GET`/`DELETE`).
+   - Exact 8 typed tools with Zod input/output schemas (`src/lib/mcp/output-schemas.ts`):
      `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
-   - Marks external restaurant descriptions as untrusted (`descriptionUntrusted: { content, trusted: false }`).
+   - `search_restaurants` wraps restaurant descriptions in `descriptionUntrusted: { content, trusted: false }`.
 
-4. **AI Agent & Guardrails (`src/lib/ai/`)**
-   - Sanitizes client-supplied prompt context and separates untrusted user/UI strings from instructions.
-   - Enforces deterministic reference guards (`reference-guards.ts`), reply-aligned dish ordering, `replace_cart` safety checks (fail closed on missing profile), and approval cards for `place_order`, `cancel_order`, and `replace_cart`.
-   - Per-user rate limiting on `/api/genie` via `consume_genie_rate_limit` RPC.
+4. **AI Agent & Guardrails (`src/lib/ai/gemini-agent.ts`, `src/lib/ai/reference-guards.ts`)**
+   - Connects to an in-memory `createMcpServer(userId)` instance bound to the authenticated user.
+   - Injects saved safety profile (`diet`, `allergens`, `defaultBudget`) into `buildSystemInstruction` even when order history is empty.
+   - Deterministically filters `get_menu` responses through `assertDishAllowed` both inside the MCP tool and inside `compactToolResultForModel` **before** menu rows reach Gemini.
+   - Deterministic guards for ordinals, duplicate dish names, unavailable variants, generic pronouns, Hinglish hints, multi-turn cart edits, and `> ₹2,000` / budget confirmation messaging.
+   - `APPROVAL_GATED_TOOLS` (`place_order`, `cancel_order`) pause execution inside the tool loop and emit approval cards; they can never self-approve or execute automatically.
 
-5. **Database & Atomic RPCs (`supabase/migrations/`)**
-   - `20261223101500_replace_cart_atomic.sql` — atomic cross-restaurant cart replacement.
-   - `20261224181500_cancel_order_approvals.sql` — human-approval table & RPCs for MCP `cancel_order`.
-   - `20261224181600_add_to_cart_atomic.sql` — serialized cart additions with `MAX 50` and safety checks.
-   - `20261224200000_genie_rate_limits.sql` — persistent per-user rate limiting for `/api/genie`.
-   - `20261225000000_cart_and_approval_hardening.sql` — pins `search_path = public, pg_temp`, rejects `price <= 0`, expires unconsumed confirmations on `add_to_cart_atomic`, allowlists cancellable statuses, and aligns lock ordering to prevent deadlocks.
-   - `20261225120000_eggetarian_eval_ratelimit_and_groups.sql` — adds `'eggetarian'` to `profiles_diet_check` and cart RPCs (veg + egg allowed, meat/seafood rejected), creates `eval_token_rate_limits` + `consume_eval_token_rate_limit(text)` (SHA-256 IP hash prefix, RLS, `service_role` only), and creates `group_orders` + `group_order_items` (RLS, `service_role` only).
+5. **Order Lifecycle Simulator (`src/lib/domain/order-simulator.service.ts`)**
+   - Advances active orders automatically through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` (`30s` / `60s` / `90s` / `90s` configurable stage defaults).
+   - `TERMINAL_ORDER_STATUSES` (`DELIVERED`, `CANCELLED`) and unknown statuses never advance.
+   - **Concurrency safety:** Performs an optimistic compare-and-swap update (`UPDATE orders SET updated_at = claimTs WHERE id = ... AND status = ... AND updated_at = ...`) before calling `advance_order_status_atomic(p_order_id)`, guaranteeing at most one step per elapsed stage even under concurrent polls or scheduler runs.
+   - Triggered automatically on `trackOrder`, `listOrders`, and `GET /api/orders/[orderId]/stream` (which polls every 5s), and optionally via `CRON_SECRET`-authenticated `/api/internal/advance-orders` or `advance_due_orders()` SQL (`FOR UPDATE SKIP LOCKED` + optional `pg_cron`).
 
-## Safety & Approval Invariants
+6. **Domain Services (`src/lib/domain/`)**
+   - `eta.service.ts`: Haversine distance travel time (25 km/h) + preparation minutes + 5-minute handoff buffer.
+   - `order.service.ts`: enforces `restaurant.is_open` server-side in both `previewOrder` **and** `placeOrder` (reading the confirmation snapshot before calling `place_order_atomic`), verifies positive prices and live dish safety, and isolates user/order ownership.
+   - `approval.service.ts`: verifies ownership, expiry, single-use, and live cart-item snapshot match before calling `approve_order_confirmation`.
+   - `safety.service.ts`: enforces `veg`, `eggetarian`, `jain`, case-insensitive allergens, `> ₹2,000` hard confirmation gate, `default_budget` warning, and `markExternalContentAsUntrusted`.
 
-- Diet (`veg`, `jain`, `eggetarian`), allergen (case-insensitive), and positive-price checks run in TypeScript domain services **and** PostgreSQL RPCs.
-- Past-order preference memory (`preference-memory.service.ts`) is strictly isolated by `user_id` and re-validated against the user's **current** diet/allergen profile so history can never bypass safety rules.
-- Group orders (`group-order.service.ts`) validate every participant item against that participant's own diet/allergens, flag `unresolvedRestrictions`, enforce single-restaurant and open-restaurant rules, and restrict final submission to the owner (`confirmSubmit: true`).
-- Orders above ₹2,000 (or above a user's `default_budget`) always require explicit confirmation.
-- Direct MCP `place_order` and `cancel_order` calls cannot self-approve; they require short-lived, single-use human approvals issued by cookie-authenticated web endpoints (`/api/orders/approve`, `/api/orders/[orderId]/cancel/approve`).
-- All timestamps and ETA displays are normalized to `Asia/Kolkata` (IST).
+## Data Model & Ownership
 
-## Core Data Model (Supabase PostgreSQL)
+- **Catalog (public read):** `restaurants` (`120` rows), `dishes` (`3,000` rows).
+- **User-owned (strictly scoped by `user_id` / `id = auth.uid()`):** `profiles`, `addresses`, `carts` (unique partial index: one active cart per user), `cart_items`, `order_confirmations` (10-min expiry, `approved_at`, `consumed_at`), `orders`, `order_items`, `order_events`, `order_cancellation_approvals` (5-min single-use).
+- **Operational (`service_role` only, RLS enabled):** `genie_rate_limits`, `eval_token_rate_limits` (SHA-256 IP hash prefix), `group_orders`, `group_order_items`, `idempotency_keys`, `tool_audit_logs`.
 
-- **Catalog:** `restaurants` (`120` rows: `id`, `name`, `city`, `cuisine`, `description`, `rating`, `open_hours`, `is_open`, `price_band`, coords) and `dishes` (`3,000` rows: `id`, `restaurant_id`, `name`, `veg_type`, `jain_friendly`, `allergens[]`, `spice_level`, `prep_minutes`, `price`, `rating`).
-- **User & Cart:** `profiles` (`id`, `diet`, `allergens[]`, `default_budget`, `preferred_city`), `addresses`, `carts` (one active cart per user via partial index/advisory lock), `cart_items`.
-- **Checkout & Orders:** `order_confirmations` (10-min expiry, `approved_at`, `consumed_at`), `orders`, `order_events`, `order_cancellation_approvals` (5-min single-use approval, RLS enabled, `service_role` only).
-- **Rate Limiting:** `genie_rate_limits` (`10/min`, `100/hr` UTC-aligned fixed windows) and `eval_token_rate_limits` (persistent IP-hash-prefix limiter for `/api/eval/token`), both RLS enabled and `service_role` only.
-- **Group Orders & Streaming:** `group_orders`, `group_order_items` (share-code gated, RLS enabled, `service_role` only), plus stateless SSE routes `POST /api/genie` (streaming events) and `GET /api/orders/[orderId]/stream` (owner-scoped live status with 55s serverless reconnect cap).
+## Confirmation-ID & Approval Security Model
 
-## Authentication & Request Flows
+```mermaid
+sequenceDiagram
+  participant Client as Web UI / External MCP Client
+  participant Preview as preview_order
+  participant Approve as POST /api/orders/approve
+  participant Place as place_order
+  participant DB as PostgreSQL RPC
 
-- **Web App (`src/proxy.ts` + cookies):** Supabase SSR refreshes session cookies on page/API requests; protected routes call `requireUser()` and map unauthenticated requests to HTTP `401`.
-- **MCP Endpoint (`/mcp`):** Excluded from `src/proxy.ts` cookie proxy matcher. Every `POST`, `GET`, and `DELETE` verifies `Authorization: Bearer <access_token>` independently via `getSupabaseAdmin().auth.getUser(token)`, creates a fresh per-request server/transport bound to `user.id`, and closes both in `finally`.
-- **`POST /api/eval/token`:** Mints a fresh, isolated Supabase Auth evaluation user with the requested profile (`veg`, `jain`, `eggetarian`, `nonveg`), inserts its `profiles` row strictly (updating strictly the brand-new UUID if an `on_auth_user_created` trigger already created it with `23505`), and exchanges credentials via a stateless publishable client to return a real short-lived (~1 hour) Supabase Auth Bearer JWT compatible with `/mcp` (persistent DB-backed IP-hash rate limiting via `consume_eval_token_rate_limit`, `Cache-Control: no-store`, best-effort auth user cleanup on failure).
+  Client->>Preview: preview_order (optional addressId)
+  Preview->>DB: Insert order_confirmations snapshot (approved_at = NULL, expires +10m)
+  Preview-->>Client: confirmationId, total, etaMinutes, requiresConfirmation
+  Client->>Approve: Explicit out-of-band approval (cookie or Bearer JWT)
+  Approve->>DB: Verify owner, unexpired, unconsumed, live cart == snapshot
+  Approve->>DB: approve_order_confirmation -> set approved_at
+  Client->>Place: place_order(confirmationId)
+  Place->>Place: Verify confirmation snapshot restaurant.is_open == true
+  Place->>DB: place_order_atomic (locks row, checks approved_at/expiry/unused/safety/price)
+  DB-->>Client: orderId (PLACED), confirmation consumed_at set, cart converted
+```
 
-## Key Design Trade-offs
+Cancellation mirrors this pattern: `POST /api/orders/[orderId]/cancel/approve` issues a 5-minute single-use `approvalId`, and MCP `cancel_order` invokes `cancel_order_with_approval_atomic` (row-lock ordering: `orders` then `order_cancellation_approvals`).
 
-- **Stateless Streamable HTTP MCP** (`sessionIdGenerator: undefined`): eliminates shared session storage for Vercel serverless scaling at the cost of disabling SSE `GET` streams (`405 Allow: POST`).
-- **Dual Enforcement (TS + Postgres RPCs):** slightly more code duplication, but guarantees atomic concurrency safety and prevents any bypass under parallel requests.
-- **No Base-Schema Migration in Repo:** `supabase/migrations/` contains 6 incremental hardening/RPC/feature migrations; a brand-new Supabase project must have base tables and `place_order_atomic`/`cancel_order_atomic` provisioned before applying them.
-- **Dedicated Static Dish & Restaurant Images (`47/47` + `120/120`):** zero external CDN dependency and exact cuisine accuracy, traded for ~`7.6 MB` of restaurant JPEGs in `public/images/restaurants/`.
+## Migrations & RPCs (`supabase/migrations/`)
+
+| Migration | Purpose |
+| --- | --- |
+| `20261222000000_baseline_schema.sql` | Reproducible idempotent baseline tables, RLS, `handle_new_user` trigger, and core RPCs (`approve_order_confirmation`, `place_order_atomic`, `cancel_order_atomic`, `advance_order_status_atomic`) |
+| `20261223101500_replace_cart_atomic.sql` | `replace_cart_atomic` with advisory lock & safety checks |
+| `20261224181500_cancel_order_approvals.sql` | `order_cancellation_approvals`, `approve_order_cancellation`, `cancel_order_with_approval_atomic` |
+| `20261224181600_add_to_cart_atomic.sql` | `add_to_cart_atomic` (`MAX 50`, safety & single-restaurant checks) |
+| `20261224200000_genie_rate_limits.sql` | `genie_rate_limits` & `consume_genie_rate_limit` |
+| `20261225000000_cart_and_approval_hardening.sql` | `search_path` pinning, `price <= 0` rejection, confirmation expiry on mutation, lock ordering |
+| `20261225120000_eggetarian_eval_ratelimit_and_groups.sql` | `eggetarian` diet, `eval_token_rate_limits` / `consume_eval_token_rate_limit`, `group_orders` / `group_order_items` |
+| `20261226000000_order_lifecycle_and_closed_guard.sql` | Adds `'ACCEPTED'` to `approve_order_cancellation` allowlist + `advance_due_orders()` SQL (`FOR UPDATE SKIP LOCKED` + optional `pg_cron`) |
+
+## Trade-offs & Limitations
+
+- **Stateless Streamable HTTP MCP** avoids sticky sessions on Vercel serverless at the cost of returning `405` on `GET`/`DELETE`.
+- **Dual Enforcement (TS + Postgres RPCs)** duplicates safety rules intentionally to guarantee concurrency safety and defense in depth (including the `is_open` check inside `placeOrder` on top of the live DB RPC).
+- **Simulator Scheduling:** On free-tier hosting without mandatory paid cron, orders advance automatically on every track/list/SSE read using CAS locking. Proactive advancement with zero active viewers requires enabling `CRON_SECRET` on `/api/internal/advance-orders` or enabling Supabase `pg_cron` with `advance_due_orders()`.
+- **Live `approve_order_cancellation` Allowlist:** Migration `20261226000000` must be executed in Supabase SQL Editor for DB-layer MCP cancellation approval during the `'ACCEPTED'` status (already handled safely in `PLACED`/`PREPARING` and UI helpers).

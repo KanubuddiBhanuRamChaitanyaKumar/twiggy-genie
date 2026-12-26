@@ -19,6 +19,7 @@ export function getProgressStepIndex(status: string): number {
       return 2;
     case "PREPARING":
       return 1;
+    case "ACCEPTED":
     case "CONFIRMED":
       return 0;
     default:
@@ -28,6 +29,7 @@ export function getProgressStepIndex(status: string): number {
 
 export function getStepIcon(status: string): LucideIcon {
   switch (status.toUpperCase()) {
+    case "ACCEPTED":
     case "CONFIRMED":
     case "PLACED":
       return ClipboardCheck;
@@ -51,6 +53,8 @@ export function getStatusHeadlineParts(status: string): {
   switch (status.toUpperCase()) {
     case "PLACED":
       return { lead: "Your order is", accent: "placed." };
+    case "ACCEPTED":
+      return { lead: "Your order is", accent: "accepted." };
     case "CONFIRMED":
       return { lead: "Your order is", accent: "confirmed." };
     case "PREPARING":
@@ -70,6 +74,7 @@ export function getStatusDescription(status: string): string {
   switch (status.toUpperCase()) {
     case "PLACED":
       return "Your order has been received. Refresh tracking for live confirmation and kitchen updates.";
+    case "ACCEPTED":
     case "CONFIRMED":
       return "The restaurant has accepted your order and will begin preparing your meal shortly.";
     case "PREPARING":

@@ -32,6 +32,10 @@ export const ORDER_STATUS_META = {
     label: "Order placed",
     tone: "success" as const,
   },
+  ACCEPTED: {
+    label: "Accepted",
+    tone: "success" as const,
+  },
   CONFIRMED: {
     label: "Confirmed",
     tone: "success" as const,

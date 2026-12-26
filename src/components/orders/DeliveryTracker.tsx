@@ -48,7 +48,11 @@ export function DeliveryTracker({
       state = "current";
     }
 
-    const recordedAt = milestoneTimeByStatus.get(step.key);
+    const recordedAt =
+      milestoneTimeByStatus.get(step.key) ??
+      (step.key === "CONFIRMED"
+        ? milestoneTimeByStatus.get("ACCEPTED")
+        : undefined);
     let caption = "Pending";
     if (recordedAt) {
       caption = formatTime(recordedAt);

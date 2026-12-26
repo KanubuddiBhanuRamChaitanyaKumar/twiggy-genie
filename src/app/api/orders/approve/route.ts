@@ -1,7 +1,7 @@
 
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireUser } from "@/lib/domain/auth.service";
+import { requireUserFromRequest } from "@/lib/domain/auth.service";
 import { approveOrderConfirmation } from "@/lib/domain/approval.service";
 
 const approvalSchema = z.object({
@@ -17,7 +17,7 @@ const CLIENT_ERRORS = new Set([
 
 export async function POST(request: Request) {
   try {
-    const user = await requireUser();
+    const user = await requireUserFromRequest(request);
     const body = await request.json().catch(() => null);
     const parsed = approvalSchema.safeParse(body);
 

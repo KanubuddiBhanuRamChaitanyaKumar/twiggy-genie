@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireUser } from "@/lib/domain/auth.service";
+import { requireUserFromRequest } from "@/lib/domain/auth.service";
 import { approveOrderCancellation } from "@/lib/domain/approval.service";
 
 interface RouteContext {
@@ -18,7 +18,7 @@ const approveCancelBodySchema = z.object({
  */
 export async function POST(request: Request, context: RouteContext) {
   try {
-    const user = await requireUser();
+    const user = await requireUserFromRequest(request);
     const { orderId } = await context.params;
 
     const idCheck = z.string().uuid().safeParse(orderId);

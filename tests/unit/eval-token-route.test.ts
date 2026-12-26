@@ -136,8 +136,9 @@ describe("POST /api/eval/token", () => {
       expect(JSON.stringify(json)).not.toContain(createArgs.password);
       expect(JSON.stringify(json)).not.toContain("svc-secret-must-never-leak");
 
-      // Strict insert (never upsert) with deduplicated allergens.
+      // Strict insert (never upsert) with deduplicated allergens + synthetic default address.
       expect(mocks.from).toHaveBeenCalledWith("profiles");
+      expect(mocks.from).toHaveBeenCalledWith("addresses");
       expect(mocks.insert).toHaveBeenCalledWith(
         expect.objectContaining({
           id: CREATED_USER_ID,
@@ -145,6 +146,13 @@ describe("POST /api/eval/token", () => {
           allergens: Array.from(new Set(allergens)),
           default_budget: 500,
           preferred_city: "Hyderabad",
+        })
+      );
+      expect(mocks.insert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          user_id: CREATED_USER_ID,
+          city: "Hyderabad",
+          is_default: true,
         })
       );
 
@@ -370,5 +378,71 @@ describe("POST /api/eval/token", () => {
       error: "EVAL_TOKEN_RATE_LIMIT_UNAVAILABLE",
     });
     expect(mocks.createUser).not.toHaveBeenCalled();
+  });
+
+  it("accepts the official flat JSON body format and seeds a default test address", async () => {
+    const res = await evalTokenPOST(
+      makeJsonRequest({
+        diet: "veg",
+        allergens: ["peanut"],
+        city: "Bengaluru",
+        budget: 500,
+      })
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    await expect(res.json()).resolves.toEqual({ token: ISSUED_JWT });
+
+    expect(mocks.insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: CREATED_USER_ID,
+        diet: "veg",
+        allergens: ["peanut"],
+        default_budget: 500,
+        preferred_city: "Bengaluru",
+      })
+    );
+    expect(mocks.insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user_id: CREATED_USER_ID,
+        city: "Bengaluru",
+        is_default: true,
+        label: "Eval Test Address",
+      })
+    );
+
+    // Flat body with injected userId must still be rejected.
+    const flatInjected = await evalTokenPOST(
+      makeJsonRequest({
+        userId: "hijack",
+        diet: "veg",
+        allergens: [],
+        city: "Bengaluru",
+        budget: 500,
+      })
+    );
+    expect(flatInjected.status).toBe(400);
+  });
+
+  it("cleans up the created auth user when default address insertion fails", async () => {
+    mocks.insert
+      .mockResolvedValueOnce({ error: null })
+      .mockResolvedValueOnce({ error: { message: "address insert failed" } });
+
+    const res = await evalTokenPOST(
+      makeJsonRequest({
+        diet: "veg",
+        allergens: [],
+        city: "Bengaluru",
+        budget: 500,
+      })
+    );
+    expect(res.status).toBe(500);
+    await expect(res.json()).resolves.toEqual({
+      success: false,
+      error: "EVAL_ADDRESS_CREATION_FAILED",
+    });
+    expect(mocks.deleteUser).toHaveBeenCalledWith(CREATED_USER_ID);
   });
 });

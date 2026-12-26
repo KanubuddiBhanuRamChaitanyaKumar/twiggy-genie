@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/domain/auth.service", () => ({
   requireUser: mocks.requireUser,
+  requireUserFromRequest: mocks.requireUser,
 }));
 vi.mock("@/lib/domain/cart.service", () => ({
   replaceCart: mocks.replaceCart,

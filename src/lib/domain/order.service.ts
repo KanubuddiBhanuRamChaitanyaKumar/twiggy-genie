@@ -108,18 +108,22 @@ async function getProfile(
  */
 export async function previewOrder(
   userId: string,
-  addressId: string
+  addressId?: string
 ): Promise<OrderPreview> {
   if (!userId) {
     throw new Error("AUTHENTICATION_REQUIRED");
   }
 
-  const parsedAddressId = z.string().uuid().safeParse(addressId);
-  if (!parsedAddressId.success) {
-    throw new Error("ADDRESS_ID_REQUIRED");
-  }
-
   const supabase = getSupabaseAdmin();
+
+  let targetAddressId: string | null = null;
+  if (addressId !== undefined && addressId !== "") {
+    const parsedAddressId = z.string().uuid().safeParse(addressId);
+    if (!parsedAddressId.success) {
+      throw new Error("ADDRESS_ID_REQUIRED");
+    }
+    targetAddressId = parsedAddressId.data;
+  }
 
   const cart = await viewCart(userId);
 
@@ -127,14 +131,45 @@ export async function previewOrder(
     throw new Error("CART_IS_EMPTY");
   }
 
-  const { data: address, error: addressError } = await supabase
-    .from("addresses")
-    .select(
-      "id, user_id, address_line, city, state, postal_code, latitude, longitude"
-    )
-    .eq("id", parsedAddressId.data)
-    .eq("user_id", userId)
-    .maybeSingle();
+  let address:
+    | {
+        id: string;
+        user_id: string;
+        address_line: string;
+        city: string;
+        state: string;
+        postal_code: string;
+        latitude: number;
+        longitude: number;
+      }
+    | null = null;
+  let addressError: unknown = null;
+
+  if (targetAddressId) {
+    const res = await supabase
+      .from("addresses")
+      .select(
+        "id, user_id, address_line, city, state, postal_code, latitude, longitude"
+      )
+      .eq("id", targetAddressId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    address = res.data;
+    addressError = res.error;
+  } else {
+    const res = await supabase
+      .from("addresses")
+      .select(
+        "id, user_id, address_line, city, state, postal_code, latitude, longitude"
+      )
+      .eq("user_id", userId)
+      .order("is_default", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    address = res.data;
+    addressError = res.error;
+  }
 
   if (addressError) {
     throw new Error("ORDER_PREVIEW_FAILED");

@@ -2,8 +2,12 @@ import "server-only";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
+  assertDishAllowed,
   markExternalContentAsUntrusted,
+  type SafetyProfile,
 } from "@/lib/domain/safety.service";
+import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import type { Allergen, Diet } from "@/lib/validation/schemas";
 import {
   addToCartSchema,
   getMenuSchema,
@@ -39,6 +43,54 @@ function structuredResult<T extends Record<string, unknown>>(payload: T) {
   return {
     content: [{ type: "text" as const, text: JSON.stringify(payload) }],
     structuredContent: payload,
+  };
+}
+
+const DIET_STRICTNESS_RANK: Record<Diet, number> = {
+  any: 0,
+  nonveg: 0,
+  eggetarian: 1,
+  veg: 2,
+  jain: 3,
+};
+
+function mergeEffectiveDiet(
+  profileDiet: Diet,
+  requestedDiet?: Diet
+): Diet | undefined {
+  // Saved profile "nonveg" / "any" imposes NO dietary exclusion (veg, egg, and
+  // nonveg are all allowed), so only apply requestedDiet when the caller passed one.
+  if (profileDiet === "any" || profileDiet === "nonveg") {
+    return requestedDiet;
+  }
+  if (!requestedDiet) return profileDiet;
+  return DIET_STRICTNESS_RANK[requestedDiet] >= DIET_STRICTNESS_RANK[profileDiet]
+    ? requestedDiet
+    : profileDiet;
+}
+
+async function getSavedSafetyProfile(userId: string): Promise<SafetyProfile> {
+  const { data, error } = await getSupabaseAdmin()
+    .from("profiles")
+    .select("diet, allergens, default_budget")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error("PROFILE_LOOKUP_FAILED");
+  }
+  if (!data) {
+    throw new Error("PROFILE_NOT_FOUND");
+  }
+  return {
+    diet: (data.diet ?? "any") as Diet,
+    allergens: Array.isArray(data.allergens)
+      ? (data.allergens as Allergen[])
+      : [],
+    defaultBudget:
+      data.default_budget !== null && data.default_budget !== undefined
+        ? Number(data.default_budget)
+        : null,
   };
 }
 
@@ -94,21 +146,58 @@ export function createMcpServer(userId: string) {
     }
   );
 
-  // 2. Get menu
+  // 2. Get menu (ALWAYS enforces the authenticated user's saved diet/allergens)
   server.registerTool(
     "get_menu",
     {
       title: "Get Restaurant Menu",
-      description: "Get dishes with dietary, allergen and price filters.",
+      description:
+        "Get dishes filtered strictly by the authenticated user's saved diet and allergen profile (plus any stricter requested filters). Unsafe dishes are never returned.",
       inputSchema: getMenuSchema.shape,
       outputSchema: getMenuOutputSchema.shape,
     },
     async (args) => {
       try {
-        const result = await getMenu(args);
+        const savedProfile = await getSavedSafetyProfile(userId);
+        const effectiveDiet = mergeEffectiveDiet(savedProfile.diet, args.diet);
+        const effectiveAllergens = Array.from(
+          new Set([
+            ...savedProfile.allergens.map((a) => a.toLowerCase()),
+            ...(args.allergens ?? []).map((a) => a.toLowerCase()),
+          ])
+        ) as Allergen[];
+        const effectiveJainOnly =
+          effectiveDiet === "jain" || args.jainFriendlyOnly === true;
+
+        const result = await getMenu({
+          ...args,
+          diet: effectiveDiet,
+          allergens: effectiveAllergens,
+          jainFriendlyOnly: effectiveJainOnly,
+        });
+
+        const safeDishes = result.dishes.filter((dish) => {
+          try {
+            assertDishAllowed(
+              {
+                ...dish,
+                spice_level: Number(dish.spice_level),
+                price: Number(dish.price),
+                prep_minutes: Number(dish.prep_minutes),
+                rating: Number(dish.rating),
+                allergens: dish.allergens ?? [],
+              },
+              savedProfile
+            );
+            return true;
+          } catch {
+            return false;
+          }
+        });
+
         const normalized = {
           restaurant: result.restaurant,
-          dishes: result.dishes.map((dish) => ({
+          dishes: safeDishes.map((dish) => ({
             ...dish,
             spice_level: Number(dish.spice_level),
             price: Number(dish.price),
@@ -116,7 +205,7 @@ export function createMcpServer(userId: string) {
             rating: Number(dish.rating),
             allergens: dish.allergens ?? [],
           })),
-          total: result.total,
+          total: safeDishes.length,
         };
         return structuredResult(normalized);
       } catch (error) {
@@ -186,7 +275,8 @@ export function createMcpServer(userId: string) {
     "preview_order",
     {
       title: "Preview Order",
-      description: "Preview the cart and return an itemized total, ETA and expiring confirmation ID. Show the preview and obtain explicit user approval before placing the order.",
+      description:
+        "Preview the cart and return an itemized total, ETA and expiring confirmation ID. Omit addressId to use the authenticated user's default delivery address. Show the preview and obtain explicit out-of-band user approval before calling place_order.",
       inputSchema: previewOrderSchema.shape,
       outputSchema: previewOrderOutputSchema.shape,
     },
@@ -212,7 +302,7 @@ export function createMcpServer(userId: string) {
     {
       title: "Place Order",
       description:
-        "Place an order from a valid, unexpired order preview confirmation ID. The user must explicitly approve the preview through Twiggy Genie's human approval UI before calling this tool. MCP cannot independently approve an order, and unapproved confirmations are rejected by PostgreSQL with USER_APPROVAL_REQUIRED.",
+        "Place an order from a valid, unexpired, explicitly approved preview confirmationId. The user must approve out-of-band via Twiggy Genie's web UI or authenticated POST /api/orders/approve (cookie session or Authorization: Bearer <token>) with { confirmationId } BEFORE calling this tool. Unapproved, expired, mutated, or replayed confirmations are rejected by PostgreSQL.",
       inputSchema: placeOrderSchema.shape,
       outputSchema: orderMutationOutputSchema.shape,
     },
@@ -272,7 +362,7 @@ export function createMcpServer(userId: string) {
     {
       title: "Cancel Order",
       description:
-        "Cancel an eligible order belonging to the authenticated user. Requires a short-lived, single-use human approvalId obtained via Twiggy Genie's cookie-authenticated approval endpoint (POST /api/orders/{orderId}/cancel/approve). Direct unapproved calls are rejected with USER_APPROVAL_REQUIRED.",
+        "Cancel an eligible order belonging to the authenticated user. Requires a short-lived, single-use approvalId obtained out-of-band via POST /api/orders/{orderId}/cancel/approve (cookie session or Authorization: Bearer <token>). Direct unapproved calls are rejected with USER_APPROVAL_REQUIRED.",
       inputSchema: cancelOrderSchema.shape,
       outputSchema: orderMutationOutputSchema.shape,
     },

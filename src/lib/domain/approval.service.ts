@@ -56,7 +56,99 @@ export async function approveOrderConfirmation(
     throw new Error("INVALID_CONFIRMATION_ID");
   }
 
-  const { data, error } = await getSupabaseAdmin().rpc(
+  const admin = getSupabaseAdmin();
+
+  // Verify the confirmation belongs to this user, is unconsumed/unexpired, and
+  // still matches the user's live active cart items before approving.
+  if (typeof admin.from === "function") {
+    const { data: confRow, error: confErr } = await admin
+      .from("order_confirmations")
+      .select("id, user_id, cart_id, snapshot, expires_at, consumed_at")
+      .eq("id", idCheck.data)
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    if (confErr) {
+      throw new Error("APPROVAL_FAILED");
+    }
+    if (!confRow) {
+      throw new Error("CONFIRMATION_NOT_FOUND");
+    }
+    if (confRow.consumed_at) {
+      throw new Error("CONFIRMATION_ALREADY_USED");
+    }
+    if (
+      !confRow.expires_at ||
+      new Date(String(confRow.expires_at)).getTime() <= Date.now()
+    ) {
+      throw new Error("CONFIRMATION_EXPIRED");
+    }
+
+    const { data: activeCart } = await admin
+      .from("carts")
+      .select("id, restaurant_id, status")
+      .eq("id", confRow.cart_id)
+      .eq("user_id", userId)
+      .eq("status", "active")
+      .maybeSingle();
+
+    if (!activeCart) {
+      throw new Error("CONFIRMATION_EXPIRED");
+    }
+
+    const snapshotRestaurantId = (
+      confRow.snapshot as { restaurant_id?: unknown } | null
+    )?.restaurant_id;
+    if (
+      typeof snapshotRestaurantId === "string" &&
+      activeCart.restaurant_id &&
+      snapshotRestaurantId !== activeCart.restaurant_id
+    ) {
+      throw new Error("CONFIRMATION_EXPIRED");
+    }
+
+    const snapshotItems = Array.isArray(
+      (confRow.snapshot as { items?: unknown } | null)?.items
+    )
+      ? ((confRow.snapshot as { items: Array<{ dishId?: string; quantity?: number; unitPrice?: number }> }).items)
+      : null;
+
+    if (snapshotItems) {
+      const { data: liveItems } = await admin
+        .from("cart_items")
+        .select("dish_id, quantity, unit_price")
+        .eq("cart_id", confRow.cart_id);
+
+      const normalize = (
+        rows: Array<{ dishId: string; quantity: number; unitPrice: number }>
+      ) =>
+        rows
+          .map((r) => `${r.dishId}:${Number(r.quantity)}:${Number(r.unitPrice)}`)
+          .sort()
+          .join("|");
+
+      const expectedSig = normalize(
+        snapshotItems.map((i) => ({
+          dishId: String(i.dishId ?? ""),
+          quantity: Number(i.quantity ?? 0),
+          unitPrice: Number(i.unitPrice ?? 0),
+        }))
+      );
+      const actualSig = normalize(
+        (liveItems ?? []).map((i) => ({
+          dishId: String(i.dish_id ?? ""),
+          quantity: Number(i.quantity ?? 0),
+          unitPrice: Number(i.unit_price ?? 0),
+        }))
+      );
+
+      if (expectedSig !== actualSig) {
+        throw new Error("CONFIRMATION_EXPIRED");
+      }
+    }
+  }
+
+  const { data, error } = await admin.rpc(
     "approve_order_confirmation",
     {
       p_user_id: userId,

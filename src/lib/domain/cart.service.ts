@@ -592,6 +592,15 @@ export async function updateCartItem(
     .eq("id", cart.id)
     .eq("user_id", userId);
 
+  // Expire any unconsumed order confirmations tied to this cart because quantities changed.
+  await supabase
+    .from("order_confirmations")
+    .update({ expires_at: new Date(Date.now() - 1000).toISOString() })
+    .eq("cart_id", cart.id)
+    .eq("user_id", userId)
+    .is("consumed_at", null)
+    .gt("expires_at", new Date().toISOString());
+
   return buildCartView(cart, restaurant);
 }
 
@@ -639,6 +648,15 @@ export async function removeFromCart(
     .update({ updated_at: new Date().toISOString() })
     .eq("id", cart.id)
     .eq("user_id", userId);
+
+  // Expire any unconsumed order confirmations tied to this cart because items changed.
+  await supabase
+    .from("order_confirmations")
+    .update({ expires_at: new Date(Date.now() - 1000).toISOString() })
+    .eq("cart_id", cart.id)
+    .eq("user_id", userId)
+    .is("consumed_at", null)
+    .gt("expires_at", new Date().toISOString());
 
   const [restaurant, cartItemsResult] = await Promise.all([
     getRestaurantById(cart.restaurant_id),

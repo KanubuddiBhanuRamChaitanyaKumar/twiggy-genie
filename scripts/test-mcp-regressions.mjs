@@ -1090,7 +1090,7 @@ test("P0/P1/P2 static security invariants across migrations, routes, and errors"
   const cancelSql = fs.readFileSync(
     path.join(projectRoot, "supabase/migrations/20261224181500_cancel_order_approvals.sql"),
     "utf8"
-  );
+  ).replace(/\r\n/g, "\n");
   assert.match(cancelSql, /ENABLE ROW LEVEL SECURITY/);
   assert.match(cancelSql, /REVOKE ALL ON TABLE public\.order_cancellation_approvals FROM PUBLIC, anon, authenticated/);
   assert.match(cancelSql, /REVOKE ALL ON FUNCTION public\.approve_order_cancellation\(uuid, uuid, text\) FROM PUBLIC, anon, authenticated/);
@@ -1111,7 +1111,7 @@ test("P0/P1/P2 static security invariants across migrations, routes, and errors"
   const addSql = fs.readFileSync(
     path.join(projectRoot, "supabase/migrations/20261224181600_add_to_cart_atomic.sql"),
     "utf8"
-  );
+  ).replace(/\r\n/g, "\n");
   const replaceSql = fs.readFileSync(
     path.join(projectRoot, "supabase/migrations/20261223101500_replace_cart_atomic.sql"),
     "utf8"
@@ -1144,7 +1144,7 @@ test("P0/P1/P2 static security invariants across migrations, routes, and errors"
     path.join(projectRoot, "src/app/api/orders/[orderId]/cancel/approve/route.ts"),
     "utf8"
   );
-  assert.match(approveRoute, /requireUser\(\)/);
+  assert.match(approveRoute, /requireUser(?:FromRequest)?\(/);
 
   const mcpRoute = fs.readFileSync(path.join(projectRoot, "src/app/mcp/route.ts"), "utf8");
   assert.match(mcpRoute, /sessionIdGenerator:\s*undefined/);
@@ -1254,7 +1254,7 @@ test("Audit regressions: DB error sanitization and hardening migration invariant
   const hardeningSql = fs.readFileSync(
     path.join(projectRoot, "supabase/migrations/20261225000000_cart_and_approval_hardening.sql"),
     "utf8"
-  );
+  ).replace(/\r\n/g, "\n");
   assert.match(hardeningSql, /SET search_path = public, pg_temp/);
   assert.match(hardeningSql, /v_dish\.price IS NULL OR v_dish\.price <= 0/);
   assert.match(hardeningSql, /NOT IN \('PLACED', 'CONFIRMED', 'PREPARING'\)/);

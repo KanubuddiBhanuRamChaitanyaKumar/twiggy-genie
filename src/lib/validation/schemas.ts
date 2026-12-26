@@ -76,7 +76,7 @@ export const updateCartItemSchema = z.object({
 
 // Order confirmation
 export const previewOrderSchema = z.object({
-  addressId: z.string().uuid(),
+  addressId: z.string().uuid().optional(),
 });
 
 export const placeOrderSchema = z.object({

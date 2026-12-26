@@ -21,9 +21,22 @@ const evalProfileSchema = z.strictObject({
   budget: z.number().finite().positive().max(MAX_EVAL_BUDGET_INR),
 });
 
-const evalTokenRequestSchema = z.strictObject({
-  profile: evalProfileSchema,
-});
+const evalTokenRequestSchema = z.union([
+  z.strictObject({ profile: evalProfileSchema }),
+  evalProfileSchema,
+]);
+
+const EVAL_CITY_ADDRESSES: Record<
+  z.infer<typeof citySchema>,
+  { state: string; postal_code: string; latitude: number; longitude: number }
+> = {
+  Bengaluru: { state: "Karnataka", postal_code: "560001", latitude: 12.9716, longitude: 77.5946 },
+  Mumbai: { state: "Maharashtra", postal_code: "400001", latitude: 19.076, longitude: 72.8777 },
+  Delhi: { state: "Delhi", postal_code: "110001", latitude: 28.6139, longitude: 77.209 },
+  Hyderabad: { state: "Telangana", postal_code: "500001", latitude: 17.385, longitude: 78.4867 },
+  Chennai: { state: "Tamil Nadu", postal_code: "600001", latitude: 13.0827, longitude: 80.2707 },
+  Pune: { state: "Maharashtra", postal_code: "411001", latitude: 18.5204, longitude: 73.8567 },
+};
 
 function errorResponse(code: string, status: number, extraHeaders?: HeadersInit) {
   return NextResponse.json(
@@ -81,7 +94,8 @@ export async function POST(request: Request) {
     return errorResponse("EVAL_TOKEN_NOT_CONFIGURED", 503);
   }
 
-  const { profile } = parsed.data;
+  const profile =
+    "profile" in parsed.data ? parsed.data.profile : parsed.data;
   const uniqueAllergens = Array.from(new Set(profile.allergens));
   const evalEmail = `eval-${randomUUID()}@eval.twiggy-genie.local`;
   const evalPassword = randomBytes(24).toString("base64url");
@@ -144,6 +158,27 @@ export async function POST(request: Request) {
         await cleanupCreatedUser();
         return errorResponse("EVAL_PROFILE_CREATION_FAILED", 500);
       }
+    }
+
+    // 2b. Seed one clearly labeled synthetic default delivery address so
+    //     external MCP clients can call preview_order immediately without a
+    //     browser step (never represents a real deliverable address).
+    const cityMeta = EVAL_CITY_ADDRESSES[profile.city];
+    const { error: addressError } = await admin.from("addresses").insert({
+      user_id: createdUserId,
+      label: "Eval Test Address",
+      address_line: `Synthetic Eval Test Location (Not for real delivery), ${profile.city}`,
+      city: profile.city,
+      state: cityMeta.state,
+      postal_code: cityMeta.postal_code,
+      latitude: cityMeta.latitude,
+      longitude: cityMeta.longitude,
+      is_default: true,
+    });
+
+    if (addressError) {
+      await cleanupCreatedUser();
+      return errorResponse("EVAL_ADDRESS_CREATION_FAILED", 500);
     }
 
     // 3. Exchange credentials via a stateless anon/publishable client so Supabase

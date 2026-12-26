@@ -82,14 +82,211 @@ export function DishCard({
   const atMaxQuantity = quantity >= maxQuantity;
 
   return (
-    <article
-      aria-labelledby={nameId}
-      className={cn(
-        "flex h-full min-w-0 flex-col rounded-[16px] border border-border-subtle bg-surface p-4 shadow-card transition-shadow duration-200 sm:p-5",
-        orderingClosed ? "bg-surface" : "hover:shadow-lift",
-        className
-      )}
-    >
+    <>
+      {/* Phone-only compact v0 horizontal dish row (< 768px) */}
+      <article
+        aria-labelledby={`dish-${dish.id}-mobile-name`}
+        className="tg-m-only tg-m-dish"
+      >
+        <div className="tg-m-dish__main">
+          <div className="tg-m-dish__head">
+            <h3 id={`dish-${dish.id}-mobile-name`} className="tg-m-dish__name">
+              {dish.name}
+            </h3>
+            <span
+              className="tg-m-dish__rating"
+              aria-label={`Rated ${rating} out of 5`}
+            >
+              <Star
+                aria-hidden="true"
+                className="h-[10px] w-[10px] fill-rating text-rating"
+              />
+              <span aria-hidden="true">{rating}</span>
+            </span>
+          </div>
+
+          <div className="tg-m-dish__pricerow">
+            <span className="tg-m-dish__price">
+              {formatCurrency(dish.price)}
+            </span>
+            <VegIndicator type={dish.veg_type} />
+            {dish.jain_friendly ? (
+              <span className="tg-m-dish__jain">
+                <Sprout aria-hidden="true" className="h-[10px] w-[10px]" />
+                Jain-friendly
+              </span>
+            ) : null}
+          </div>
+
+          <div className="tg-m-dish__meta">
+            <span
+              role="img"
+              aria-label={`Spice level ${spiceLevel} of 5, ${spiceLabel}`}
+            >
+              <Flame
+                aria-hidden="true"
+                className={cn(
+                  "h-[11px] w-[11px] shrink-0",
+                  spiceLevel > 0 ? "text-spice" : "text-secondary"
+                )}
+                strokeWidth={2}
+              />
+              <strong aria-hidden="true">{spiceLabel}</strong>
+            </span>
+            <span>
+              <Clock aria-hidden="true" className="h-[11px] w-[11px] shrink-0" />
+              {dish.prep_minutes} min
+            </span>
+            <span>
+              Allergens:{" "}
+              <strong>
+                {allergens.length > 0
+                  ? allergens.map((a) => getAllergenMeta(a).label).join(", ")
+                  : "None listed"}
+              </strong>
+            </span>
+          </div>
+        </div>
+
+        <div className="tg-m-dish__side">
+          <div
+            className="tg-m-dish__tile"
+            aria-hidden={!showPhoto || undefined}
+          >
+            {showPhoto && dishImage ? (
+              <>
+                {!imgLoaded ? (
+                  <div
+                    aria-hidden="true"
+                    className="tg-skeleton absolute inset-0"
+                  />
+                ) : null}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={dishImage.src}
+                  alt={dishImage.alt}
+                  loading="lazy"
+                  onLoad={() =>
+                    setImgState({
+                      src: dishImage.src,
+                      loaded: true,
+                      failed: false,
+                    })
+                  }
+                  onError={() =>
+                    setImgState({
+                      src: dishImage.src,
+                      loaded: false,
+                      failed: true,
+                    })
+                  }
+                  style={{
+                    ...(dishImage.objectPosition
+                      ? { objectPosition: dishImage.objectPosition }
+                      : undefined),
+                    ...(dishImage.scale
+                      ? { transform: `scale(${dishImage.scale})` }
+                      : undefined),
+                    ...(dishImage.transformOrigin
+                      ? { transformOrigin: dishImage.transformOrigin }
+                      : undefined),
+                  }}
+                  className={cn(
+                    "h-full w-full object-cover transition-opacity duration-200",
+                    imgLoaded
+                      ? orderingClosed
+                        ? "opacity-75 grayscale-[0.45]"
+                        : "opacity-100"
+                      : "opacity-0"
+                  )}
+                />
+              </>
+            ) : (
+              createElement(Glyph, { className: "h-6 w-6", strokeWidth: 1.7 })
+            )}
+          </div>
+
+          {orderingClosed ? (
+            <button
+              type="button"
+              disabled
+              aria-describedby={`dish-${dish.id}-mobile-closed`}
+              className="tg-m-dish__add"
+            >
+              <Plus aria-hidden="true" className="h-[13px] w-[13px]" />
+              Add
+            </button>
+          ) : inCart ? (
+            <div
+              role="group"
+              aria-label={`Quantity for ${dish.name}`}
+              aria-busy={isUpdating || undefined}
+              className="tg-m-dish__stepper"
+            >
+              <button
+                type="button"
+                onClick={() => onDecrement?.(dish)}
+                disabled={disabled}
+                aria-label={
+                  quantity === 1
+                    ? `Remove ${dish.name} from cart`
+                    : `Remove one ${dish.name}`
+                }
+                className="rounded-l-[10px]"
+              >
+                <Minus aria-hidden="true" className="h-[14px] w-[14px]" />
+              </button>
+              <span aria-live="polite">{quantity}</span>
+              <button
+                type="button"
+                onClick={() => onIncrement?.(dish)}
+                disabled={disabled || atMaxQuantity}
+                aria-label={`Add one more ${dish.name}`}
+                className="rounded-r-[10px]"
+              >
+                <Plus aria-hidden="true" className="h-[14px] w-[14px]" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onAdd?.(dish)}
+              disabled={disabled}
+              aria-busy={isUpdating || undefined}
+              aria-label={`Add ${dish.name} to cart`}
+              className="tg-m-dish__add focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+            >
+              <Plus aria-hidden="true" className="h-[13px] w-[13px]" />
+              Add
+            </button>
+          )}
+        </div>
+
+        {orderingClosed ? (
+          <p id={`dish-${dish.id}-mobile-closed`} className="tg-m-dish__closed">
+            <Store
+              aria-hidden="true"
+              className="h-[13px] w-[13px] shrink-0 text-charcoal"
+            />
+            <span>
+              <strong className="font-semibold text-charcoal">
+                Kitchen closed.
+              </strong>{" "}
+              Browse now and order when it reopens.
+            </span>
+          </p>
+        ) : null}
+      </article>
+
+      {/* Tablet & desktop full card (>= 768px) — preserved verbatim */}
+      <article
+        aria-labelledby={nameId}
+        className={cn(
+          "hidden h-full min-w-0 flex-col rounded-[16px] border border-border-subtle bg-surface p-4 shadow-card transition-shadow duration-200 sm:p-5 md:flex",
+          orderingClosed ? "bg-surface" : "hover:shadow-lift",
+          className
+        )}
+      >
       <div className="flex items-start gap-3">
         <div
           className={cn(
@@ -335,19 +532,37 @@ export function DishCard({
         </div>
       </div>
     </article>
+    </>
   );
 }
 
 export function DishCardSkeleton({ className }: { className?: string }) {
   return (
-    <div
-      role="status"
-      aria-busy="true"
-      className={cn(
-        "flex h-full flex-col rounded-[16px] border border-border-subtle bg-surface p-4 shadow-card sm:p-5",
-        className
-      )}
-    >
+    <>
+      <div
+        role="status"
+        aria-busy="true"
+        className="tg-m-only tg-m-dish animate-pulse motion-reduce:animate-none"
+      >
+        <span className="sr-only">Loading dish…</span>
+        <div aria-hidden="true" className="tg-m-dish__main space-y-2 py-0.5">
+          <div className="h-4 w-3/4 rounded-[6px] bg-subtle" />
+          <div className="h-4 w-1/3 rounded-[6px] bg-subtle" />
+          <div className="h-3 w-5/6 rounded-full bg-subtle" />
+        </div>
+        <div aria-hidden="true" className="tg-m-dish__side">
+          <div className="tg-m-dish__tile bg-subtle" />
+          <div className="h-9 w-full rounded-[10px] bg-subtle" />
+        </div>
+      </div>
+      <div
+        role="status"
+        aria-busy="true"
+        className={cn(
+          "hidden h-full flex-col rounded-[16px] border border-border-subtle bg-surface p-4 shadow-card sm:p-5 md:flex",
+          className
+        )}
+      >
       <span className="sr-only">Loading dish…</span>
       <div
         aria-hidden="true"
@@ -368,6 +583,7 @@ export function DishCardSkeleton({ className }: { className?: string }) {
         </div>
       </div>
     </div>
+    </>
   );
 }
 

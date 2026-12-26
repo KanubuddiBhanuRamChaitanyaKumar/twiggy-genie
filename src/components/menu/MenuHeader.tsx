@@ -55,8 +55,8 @@ export function MenuHeader({
     profileDiet !== "any" || profileAllergens.length > 0;
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-3 md:space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 md:gap-3">
         <Button
           variant="outline"
           size="sm"
@@ -76,10 +76,10 @@ export function MenuHeader({
         </Button>
       </div>
 
-      <section className="overflow-hidden rounded-[24px] border border-border-subtle bg-surface shadow-card">
+      <section className="overflow-hidden rounded-[18px] border border-border-subtle bg-surface shadow-card md:rounded-[24px]">
         <div className="grid sm:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-[280px_minmax(0,1fr)]">
           <div
-            className="relative flex h-44 items-center justify-center overflow-hidden sm:h-full sm:min-h-[200px]"
+            className="relative flex h-36 items-center justify-center overflow-hidden sm:h-full sm:min-h-[200px]"
             style={{ backgroundColor: theme.background }}
           >
             {hasPhoto && restaurantImage ? (
@@ -146,13 +146,13 @@ export function MenuHeader({
             )}
           </div>
 
-          <div className="min-w-0 p-5 sm:p-6 lg:p-7">
-            <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 p-3.5 md:p-6 lg:p-7">
+            <div className="flex flex-wrap items-start justify-between gap-2 md:gap-3">
               <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-secondary">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-secondary md:text-[11px] md:tracking-[0.16em]">
                   {restaurant.cuisine}
                 </p>
-                <h1 className="mt-1.5 text-balance font-heading text-2xl font-bold leading-tight tracking-tight text-charcoal sm:text-3xl lg:text-4xl">
+                <h1 className="mt-1 text-balance font-heading text-xl font-bold leading-tight tracking-tight text-charcoal md:mt-1.5 md:text-3xl lg:text-4xl">
                   {restaurant.name}
                 </h1>
               </div>

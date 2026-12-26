@@ -84,7 +84,7 @@ export function DiscoverView({
     : `${filteredCount} ${filteredCount === 1 ? "place" : "places"} found`;
 
   return (
-    <div className="relative isolate space-y-8">
+    <div className="relative isolate space-y-5 md:space-y-8">
       {/* Original responsive illustrated backdrop — strictly scoped to Homepage/Discover */}
       <TwiggyBackdrop />
 
@@ -106,30 +106,30 @@ export function DiscoverView({
       />
 
       <section id="restaurants" aria-labelledby="restaurants-heading" className="scroll-mt-24">
-        <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+        <div className="mb-3 flex flex-col justify-between gap-1.5 md:mb-5 md:gap-3 sm:flex-row sm:items-end">
           <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-forest">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-forest md:text-[11px] md:tracking-[0.16em]">
               Explore
             </p>
             <h2
               id="restaurants-heading"
-              className="mt-1 font-heading text-2xl font-bold tracking-tight text-charcoal sm:text-[1.75rem]"
+              className="mt-0.5 font-heading text-[1.125rem] font-bold leading-snug tracking-tight text-charcoal md:mt-1 md:text-[1.75rem]"
             >
               Restaurants in {city}
             </h2>
-            <p className="mt-1 text-sm text-secondary">
+            <p className="mt-0.5 text-[12.5px] text-secondary md:mt-1 md:text-sm">
               Choose a kitchen to explore its menu.
             </p>
           </div>
           <p
             aria-live="polite"
-            className="text-sm font-medium text-secondary tabular-nums"
+            className="text-xs font-medium text-secondary tabular-nums md:text-sm"
           >
             {countLabel}
           </p>
         </div>
 
-        <Card padding="md" className="mb-6 rounded-[24px] shadow-card sm:p-5">
+        <Card padding="md" className="mb-4 rounded-[18px] p-3.5 shadow-card md:mb-6 md:rounded-[24px] md:p-5">
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -233,7 +233,7 @@ export function DiscoverView({
             }
           />
         ) : isLoading ? (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-2.5 md:grid-cols-2 md:gap-5 lg:grid-cols-3">
             {Array.from({ length: 6 }).map((_, index) => (
               <RestaurantCardSkeleton key={index} />
             ))}
@@ -256,7 +256,7 @@ export function DiscoverView({
             }
           />
         ) : (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-2.5 md:grid-cols-2 md:gap-5 lg:grid-cols-3">
             {restaurants.map((restaurant) => (
               <RestaurantCard
                 key={restaurant.id}

@@ -116,7 +116,7 @@ export function OrderItemsCard({
   return (
     <section
       aria-labelledby="order-items-heading"
-      className="rounded-[24px] border border-border-subtle bg-surface p-5 shadow-card sm:p-8"
+      className="rounded-[16px] border border-border-subtle bg-surface p-3.5 shadow-card md:rounded-[24px] md:p-8"
     >
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0">

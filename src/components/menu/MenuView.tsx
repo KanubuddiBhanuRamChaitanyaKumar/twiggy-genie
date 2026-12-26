@@ -25,6 +25,8 @@ export interface MenuViewProps {
   onAddDish: (dish: Dish) => void;
   onUpdateQuantity: (dishId: string, nextQuantity: number) => void;
   onReviewCart: () => void;
+  onOpenMobileCart?: () => void;
+  mobileCartOpen?: boolean;
 }
 
 export function MenuView({
@@ -44,6 +46,8 @@ export function MenuView({
   onAddDish,
   onUpdateQuantity,
   onReviewCart,
+  onOpenMobileCart,
+  mobileCartOpen = false,
 }: MenuViewProps) {
   const orderingClosed = !restaurant.is_open;
   const cartBelongsHere = cart?.restaurantId === restaurant.id;
@@ -53,7 +57,7 @@ export function MenuView({
   return (
     <section
       aria-labelledby="menu-section-heading"
-      className={cn("space-y-6", hasCartItems && "pb-24 lg:pb-0")}
+      className={cn("space-y-4 md:space-y-6", hasCartItems && "pb-16 lg:pb-0")}
     >
       <MenuHeader
         restaurant={restaurant}
@@ -65,18 +69,18 @@ export function MenuView({
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_336px] lg:items-start xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="min-w-0">
-          <div className="mb-5 flex flex-wrap items-end justify-between gap-2">
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-2 md:mb-5">
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-forest">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-forest md:text-[11px] md:tracking-[0.16em]">
                 Menu
               </p>
               <h2
                 id="menu-section-heading"
-                className="mt-1 font-heading text-2xl font-bold tracking-tight text-charcoal sm:text-[1.75rem]"
+                className="mt-0.5 font-heading text-[1.125rem] font-bold tracking-tight text-charcoal md:mt-1 md:text-[1.75rem]"
               >
                 Explore the menu
               </h2>
-              <p className="mt-1 text-sm text-secondary">
+              <p className="mt-0.5 text-[12.5px] text-secondary md:mt-1 md:text-sm">
                 Dietary labels, spice level, allergens, and prep time are listed
                 on every dish.
               </p>
@@ -84,7 +88,7 @@ export function MenuView({
             {!isLoading && !error ? (
               <p
                 aria-live="polite"
-                className="text-sm font-medium text-secondary tabular-nums"
+                className="text-xs font-medium text-secondary tabular-nums md:text-sm"
               >
                 {dishes.length} {dishes.length === 1 ? "dish" : "dishes"}
               </p>
@@ -102,7 +106,7 @@ export function MenuView({
               }
             />
           ) : isLoading ? (
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-2.5 md:grid-cols-2 md:gap-4">
               {Array.from({ length: 6 }).map((_, index) => (
                 <DishCardSkeleton key={index} />
               ))}
@@ -119,7 +123,7 @@ export function MenuView({
               }
             />
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-2.5 md:grid-cols-2 md:gap-4">
               {dishes.map((dish) => {
                 const quantity = cartBelongsHere
                   ? (cart?.items.find((item) => item.dish_id === dish.id)
@@ -166,6 +170,8 @@ export function MenuView({
           onIncrement={onUpdateQuantity}
           onDecrement={onUpdateQuantity}
           onViewCart={onReviewCart}
+          onMobileCartOpen={onOpenMobileCart}
+          mobileCartOpen={mobileCartOpen}
         />
       </div>
     </section>

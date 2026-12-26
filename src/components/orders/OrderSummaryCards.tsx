@@ -150,35 +150,35 @@ export function OrderSummaryCards({
 
   return (
     <section aria-label="Order summary">
-      <ul className="grid gap-4 md:grid-cols-3">
+      <ul className="grid gap-2.5 md:grid-cols-3 md:gap-4">
         {cards.map((card) => {
           const Icon = card.icon;
 
           return (
             <li
               key={card.id}
-              className="rounded-[16px] border border-border-subtle bg-surface p-5 shadow-card sm:p-6"
+              className="rounded-[14px] border border-border-subtle bg-surface p-3.5 shadow-card md:rounded-[16px] md:p-6"
             >
               <div className="flex items-center justify-between gap-3">
                 <span
                   aria-hidden="true"
                   className={cn(
-                    "flex size-11 shrink-0 items-center justify-center rounded-[12px]",
+                    "flex size-9 shrink-0 items-center justify-center rounded-[10px] md:size-11 md:rounded-[12px]",
                     ICON_TONES[card.tone]
                   )}
                 >
-                  <Icon className="size-5" strokeWidth={2} />
+                  <Icon className="size-4 md:size-5" strokeWidth={2} />
                 </span>
                 <SummaryBadge {...card.badge} />
               </div>
 
-              <p className="mt-5 text-[13px] font-semibold text-secondary">
+              <p className="mt-3 text-[11px] font-semibold text-secondary md:mt-5 md:text-[13px]">
                 {card.label}
               </p>
-              <p className="mt-1 break-words font-heading text-[1.6rem] font-extrabold leading-[1.12] tracking-[-0.02em] text-charcoal tabular-nums lg:text-[1.85rem]">
+              <p className="mt-0.5 break-words font-heading text-[1.25rem] font-extrabold leading-[1.15] tracking-[-0.02em] text-charcoal tabular-nums md:mt-1 md:text-[1.6rem] lg:text-[1.85rem]">
                 {card.value}
               </p>
-              <p className="mt-2 text-pretty text-sm leading-relaxed text-secondary">
+              <p className="mt-1 text-pretty text-xs leading-relaxed text-secondary md:mt-2 md:text-sm">
                 {card.meta}
               </p>
             </li>

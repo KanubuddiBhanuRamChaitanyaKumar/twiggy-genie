@@ -44,8 +44,8 @@ export function AppHeader({
   busy = false,
 }: AppHeaderProps) {
   return (
-    <header className="sticky top-0 z-30 border-b border-border-subtle bg-surface/95 backdrop-blur">
-      <div className="page-container flex h-16 items-center justify-between gap-3 md:h-[72px] md:gap-4">
+    <header className="sticky top-0 z-40 border-b border-border-subtle bg-surface pt-[env(safe-area-inset-top)] md:bg-surface/95 md:backdrop-blur">
+      <div className="page-container flex h-[52px] items-center justify-between gap-2 md:h-[72px] md:gap-4">
         <button
           type="button"
           onClick={() => onNavigate("discover")}

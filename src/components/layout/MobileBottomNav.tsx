@@ -29,48 +29,40 @@ export function MobileBottomNav({
   return (
     <nav
       aria-label="Mobile navigation"
-      className="fixed inset-x-0 bottom-0 z-30 border-t border-border-subtle bg-surface pb-[env(safe-area-inset-bottom)] md:hidden"
+      className="tg-m-bottomnav md:hidden"
     >
-      <div className="grid grid-cols-4 gap-1 px-2 py-1.5">
-        {MOBILE_NAV_ITEMS.map(({ tab, label, icon: Icon }) => {
-          const isActive = activeTab === tab;
-          const isCart = tab === "cart";
+      {MOBILE_NAV_ITEMS.map(({ tab, label, icon: Icon }) => {
+        const isActive = activeTab === tab;
+        const isCart = tab === "cart";
 
-          return (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => onNavigate(tab)}
-              aria-current={isActive ? "page" : undefined}
-              aria-label={
-                isCart && cartItemCount > 0
-                  ? `${label}, ${cartItemCount} ${cartItemCount === 1 ? "item" : "items"}`
-                  : label
-              }
-              className={cn(
-                "relative flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-[12px] px-1 text-[11px] font-semibold leading-4 transition-colors duration-150",
-                "focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-forest",
-                isActive
-                  ? "bg-success-bg text-forest"
-                  : "text-secondary hover:bg-subtle hover:text-charcoal"
+        return (
+          <button
+            key={tab}
+            type="button"
+            onClick={() => onNavigate(tab)}
+            aria-current={isActive ? "page" : undefined}
+            aria-label={
+              isCart && cartItemCount > 0
+                ? `${label}, ${cartItemCount} ${cartItemCount === 1 ? "item" : "items"}`
+                : label
+            }
+            className={cn(
+              "tg-m-navbtn transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-forest",
+              isActive && "tg-m-navbtn--active"
+            )}
+          >
+            <span className="tg-m-navicon">
+              <Icon aria-hidden="true" />
+              {isCart && cartItemCount > 0 && (
+                <span aria-hidden="true" className="tg-m-navbadge tabular-nums">
+                  {cartItemCount > 99 ? "99+" : cartItemCount}
+                </span>
               )}
-            >
-              <span className="relative inline-flex items-center justify-center">
-                <Icon className="h-5 w-5" aria-hidden="true" />
-                {isCart && cartItemCount > 0 && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute -right-2.5 -top-1.5 inline-flex min-w-[18px] h-[18px] items-center justify-center rounded-full bg-lime px-1 text-[10px] font-bold leading-none text-forest ring-2 ring-surface tabular-nums"
-                  >
-                    {cartItemCount > 99 ? "99+" : cartItemCount}
-                  </span>
-                )}
-              </span>
-              <span>{label}</span>
-            </button>
-          );
-        })}
-      </div>
+            </span>
+            <span>{label}</span>
+          </button>
+        );
+      })}
     </nav>
   );
 }

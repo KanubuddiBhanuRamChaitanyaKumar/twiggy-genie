@@ -119,7 +119,7 @@ export function Dialog({
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
         className={cn(
-          "relative z-10 w-full max-w-md rounded-[24px] border border-border-subtle bg-surface p-6 shadow-overlay outline-none",
+          "relative z-10 max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-[24px] border border-border-subtle bg-surface p-6 shadow-overlay outline-none",
           className
         )}
       >

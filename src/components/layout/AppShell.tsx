@@ -38,7 +38,7 @@ export function AppShell({
         busy={busy}
       />
 
-      <main className="page-container flex-1 pt-6 pb-28 sm:pt-8 md:pb-12">
+      <main className="page-container flex-1 pt-3 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pt-8 md:pb-12">
         {children}
       </main>
 

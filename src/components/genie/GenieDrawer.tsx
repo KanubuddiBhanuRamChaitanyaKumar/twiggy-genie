@@ -1022,26 +1022,28 @@ export function GenieDrawer({
 
   return (
     <>
-      <button
-        ref={launcherRef}
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-label="Open Twiggy Genie AI assistant"
-        aria-expanded={open}
-        className={cn(
-          "fixed right-4 bottom-[calc(9rem+env(safe-area-inset-bottom))] z-30 inline-flex min-h-12 items-center gap-2 rounded-full bg-forest px-4 py-2.5 text-sm font-semibold text-white shadow-overlay transition-colors duration-150",
-          "hover:bg-forest-hover active:bg-forest-pressed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest",
-          "md:right-6 md:bottom-6"
-        )}
-      >
-        <span
-          aria-hidden="true"
-          className="flex h-7 w-7 items-center justify-center rounded-full bg-lime text-forest"
+      <div className="flex justify-end py-4 md:contents">
+        <button
+          ref={launcherRef}
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Open Twiggy Genie AI assistant"
+          aria-expanded={open}
+          className={cn(
+            "inline-flex min-h-12 items-center gap-2 rounded-full bg-forest px-4 py-2.5 text-sm font-semibold text-white shadow-overlay transition-colors duration-150",
+            "hover:bg-forest-hover active:bg-forest-pressed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest",
+            "md:fixed md:right-6 md:bottom-6 md:z-30"
+          )}
         >
-          <Sparkles className="h-4 w-4" />
-        </span>
-        <span>Ask Genie</span>
-      </button>
+          <span
+            aria-hidden="true"
+            className="flex h-7 w-7 items-center justify-center rounded-full bg-lime text-forest"
+          >
+            <Sparkles className="h-4 w-4" />
+          </span>
+          <span>Ask Genie</span>
+        </button>
+      </div>
 
       {open && (
         <div

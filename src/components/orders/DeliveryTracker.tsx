@@ -82,7 +82,7 @@ export function DeliveryTracker({
   return (
     <section
       aria-labelledby="tracking-heading"
-      className="rounded-[24px] border border-border-subtle bg-surface p-5 shadow-card sm:p-8"
+      className="rounded-[16px] border border-border-subtle bg-surface p-3.5 shadow-card md:rounded-[24px] md:p-8"
     >
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0">
@@ -144,7 +144,7 @@ export function DeliveryTracker({
             </p>
           ) : null}
 
-          <ol className="mt-8 grid grid-cols-4 sm:mt-10">
+          <ol className="mt-5 grid grid-cols-4 md:mt-10">
             {steps.map((step, index) => {
               const nextStep = steps[index + 1];
               const connectorReached = nextStep

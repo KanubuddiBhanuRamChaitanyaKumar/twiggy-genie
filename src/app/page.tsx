@@ -9,7 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { AuthScreen } from "@/components/auth/AuthScreen";
-import { CartView, ReplaceCartDialog } from "@/components/cart";
+import { CartView, MobileCartSheet, ReplaceCartDialog } from "@/components/cart";
 import { DiscoverView } from "@/components/discover";
 import { GenieDrawer } from "@/components/genie";
 import { MenuView } from "@/components/menu";
@@ -203,6 +203,9 @@ export default function Home() {
   const [notice, setNotice] = useState("");
   const [cartError, setCartError] = useState("");
   const [ordersError, setOrdersError] = useState("");
+  const [trackingLoading, setTrackingLoading] = useState(false);
+  const [trackingError, setTrackingError] = useState("");
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
 
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [selectedRestaurant, setSelectedRestaurant] =
@@ -398,6 +401,7 @@ export default function Home() {
         }>("/api/orders");
 
         setOrdersError("");
+        setTrackingError("");
 
         if (preferredActiveOrder) {
           setActiveOrder(preferredActiveOrder);
@@ -417,6 +421,7 @@ export default function Home() {
           setActiveOrder(null);
           setTracking(null);
           setOrdersError("");
+          setTrackingError("");
           return;
         }
 
@@ -1170,13 +1175,18 @@ export default function Home() {
 
   async function trackOrder(orderId: string) {
     setBusy(true);
+    setTrackingLoading(true);
+    setTrackingError("");
     setError("");
     try {
       const result = await api<TrackingData>(`/api/orders/${orderId}/track`);
       setTracking(result);
     } catch (err) {
-      setError(formatUserError(err, "Tracking failed. Please try again."));
+      const msg = formatUserError(err, "Tracking failed. Please try again.");
+      setTrackingError(msg);
+      setError(msg);
     } finally {
+      setTrackingLoading(false);
       setBusy(false);
     }
   }
@@ -1331,6 +1341,14 @@ export default function Home() {
                 onReviewCart={() => {
                   handleNavigate("cart");
                 }}
+                onOpenMobileCart={() => {
+                  if (window.matchMedia("(max-width: 767px)").matches) {
+                    setMobileCartOpen(true);
+                  } else {
+                    handleNavigate("cart");
+                  }
+                }}
+                mobileCartOpen={mobileCartOpen}
               />
             )}
           </>
@@ -1727,12 +1745,66 @@ export default function Home() {
             activeOrder={activeOrder}
             tracking={tracking}
             ordersError={ordersError}
+            trackingLoading={trackingLoading}
+            trackingError={trackingError}
             busy={busy}
             onRefreshOrders={() => void loadOrders()}
             onTrackOrder={(orderId) => void trackOrder(orderId)}
             onDiscoverRestaurants={() => setActiveTab("discover")}
           />
         )}
+
+      <MobileCartSheet
+        open={mobileCartOpen}
+        onClose={() => setMobileCartOpen(false)}
+        cart={cart}
+        suggestions={
+          selectedRestaurant && cart?.restaurantId === selectedRestaurant.id
+            ? dishes
+            : []
+        }
+        orderingClosed={
+          Boolean(selectedRestaurant && !selectedRestaurant.is_open)
+        }
+        pendingDishId={pendingDishId}
+        pendingDishIds={pendingDishIds}
+        isSyncing={isCartSyncing}
+        isCreatingPreview={previewLoading}
+        onIncrement={(dishId, nextQty) => {
+          void updateQuantity(dishId, nextQty);
+        }}
+        onDecrement={(dishId, nextQty) => {
+          if (nextQty < 1) {
+            void removeDish(dishId);
+          } else {
+            void updateQuantity(dishId, nextQty);
+          }
+        }}
+        onAddDish={(dish) => {
+          void addDish(dish);
+        }}
+        onBrowseMenu={() => {
+          if (cart?.restaurantId) {
+            const matching = restaurants.find(
+              (item) => item.id === cart.restaurantId
+            );
+            setActiveTab("discover");
+            if (matching) {
+              void openMenu(matching);
+            } else {
+              setSelectedRestaurant(null);
+            }
+          } else {
+            handleNavigate("discover");
+          }
+        }}
+        onReviewOrder={() => {
+          setActiveTab("cart");
+          if (selectedAddressId && cart && cart.itemCount > 0) {
+            void createOrderPreview();
+          }
+        }}
+      />
 
       <ReplaceCartDialog
         open={Boolean(replaceTarget)}

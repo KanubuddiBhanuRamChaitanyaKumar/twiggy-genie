@@ -133,7 +133,7 @@ export function ActiveOrderHero({
   return (
     <section
       aria-labelledby="active-order-heading"
-      className="relative isolate overflow-hidden rounded-[24px] bg-forest text-canvas shadow-lift"
+      className="relative isolate overflow-hidden rounded-[18px] bg-forest text-canvas shadow-lift md:rounded-[24px]"
     >
       {/* Soft lime light from the top-right plus the dotted texture shared with the Discover hero. */}
       <div
@@ -145,8 +145,8 @@ export function ActiveOrderHero({
         className="pointer-events-none absolute inset-y-0 right-0 hidden w-3/5 bg-[radial-gradient(rgba(201,239,120,0.16)_1px,transparent_1px)] bg-[length:18px_18px] [mask-image:linear-gradient(to_left,black,transparent)] lg:block"
       />
 
-      <div className="relative px-5 py-7 sm:px-9 sm:py-10 lg:px-12 lg:py-12">
-        <div className="grid gap-7 lg:grid-cols-[minmax(0,1fr)_330px] lg:items-center lg:gap-12 xl:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="relative px-3.5 py-4 md:px-9 md:py-10 lg:px-12 lg:py-12">
+        <div className="grid gap-4 md:gap-7 lg:grid-cols-[minmax(0,1fr)_330px] lg:items-center lg:gap-12 xl:grid-cols-[minmax(0,1fr)_360px]">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <span
@@ -212,18 +212,18 @@ export function ActiveOrderHero({
 
             <h1
               id="active-order-heading"
-              className="mt-6 text-balance font-heading text-[2.1rem] font-extrabold leading-[1.05] tracking-[-0.03em] text-canvas sm:text-[2.75rem] lg:text-[3rem]"
+              className="mt-3 text-balance font-heading text-[1.45rem] font-extrabold leading-[1.15] tracking-[-0.025em] text-canvas md:mt-6 md:text-[2.75rem] md:leading-[1.05] md:tracking-[-0.03em] lg:text-[3rem]"
             >
               {headline.lead}{" "}
               <span className="text-lime">{headline.accent}</span>
             </h1>
 
-            <p className="mt-4 max-w-xl text-pretty text-[15px] leading-relaxed text-mist sm:text-base">
+            <p className="mt-2 max-w-xl text-pretty text-[12.5px] leading-relaxed text-mist md:mt-4 md:text-base">
               {getStatusDescription(status)}
             </p>
           </div>
 
-          <div className="rounded-[16px] bg-lime p-5 text-forest sm:p-6">
+          <div className="rounded-[14px] bg-lime p-3.5 text-forest md:rounded-[16px] md:p-6">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
               <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-forest/80">
                 <Clock aria-hidden="true" className="size-3.5" />
@@ -236,12 +236,12 @@ export function ActiveOrderHero({
             </div>
 
             {etaParts ? (
-              <p className="mt-3 flex items-baseline gap-1.5 font-heading font-extrabold tabular-nums">
-                <span className="text-[3.25rem] leading-none tracking-[-0.04em] sm:text-6xl lg:text-[3.4rem]">
+              <p className="mt-2 flex items-baseline gap-1.5 font-heading font-extrabold tabular-nums md:mt-3">
+                <span className="text-[2.25rem] leading-none tracking-[-0.04em] md:text-6xl lg:text-[3.4rem]">
                   {etaParts.time}
                 </span>
                 {etaParts.period ? (
-                  <span className="text-xl font-bold sm:text-2xl">
+                  <span className="text-base font-bold md:text-2xl">
                     {etaParts.period}
                   </span>
                 ) : null}
@@ -271,21 +271,21 @@ export function ActiveOrderHero({
           </div>
         </div>
 
-        <div className="mt-8 flex flex-col gap-4 border-t border-lime/15 pt-6 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="mt-4 flex flex-col gap-3 border-t border-lime/15 pt-4 md:mt-8 md:gap-4 md:pt-6 lg:flex-row lg:items-center lg:justify-between">
+          <div className="grid grid-cols-2 gap-2 md:flex md:flex-row md:flex-wrap md:items-center md:gap-3">
             <button
               type="button"
               onClick={onRefreshTracking}
               disabled={isRefreshing}
               aria-busy={isRefreshing}
               className={cn(
-                "inline-flex min-h-12 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-[12px] bg-lime px-5 text-sm font-semibold text-forest transition-colors hover:bg-lime-deep disabled:cursor-wait disabled:opacity-80",
+                "inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[11px] bg-lime px-3 text-xs font-semibold text-forest transition-colors hover:bg-lime-deep disabled:cursor-wait disabled:opacity-80 md:min-h-12 md:gap-2 md:rounded-[12px] md:px-5 md:text-sm",
                 FOCUS_RING_ON_DARK
               )}
             >
               <RefreshCw
                 aria-hidden="true"
-                className={cn("size-4", isRefreshing && "motion-safe:animate-spin")}
+                className={cn("size-3.5 md:size-4", isRefreshing && "motion-safe:animate-spin")}
               />
               Refresh tracking
             </button>
@@ -294,12 +294,12 @@ export function ActiveOrderHero({
               type="button"
               onClick={onDiscoverRestaurants}
               className={cn(
-                "inline-flex min-h-12 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-[12px] border border-lime/30 bg-lime/10 px-5 text-sm font-semibold text-canvas transition-colors hover:border-lime/60 hover:bg-lime/15",
+                "inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[11px] border border-lime/30 bg-lime/10 px-3 text-xs font-semibold text-canvas transition-colors hover:border-lime/60 hover:bg-lime/15 md:min-h-12 md:gap-2 md:rounded-[12px] md:px-5 md:text-sm",
                 FOCUS_RING_ON_DARK
               )}
             >
-              Browse restaurants
-              <ArrowRight aria-hidden="true" className="size-4" />
+              Browse kitchens
+              <ArrowRight aria-hidden="true" className="size-3.5 md:size-4" />
             </button>
           </div>
 

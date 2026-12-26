@@ -27,6 +27,8 @@ export interface MenuCartRailProps {
   onIncrement?: (dishId: string, nextQuantity: number) => void;
   onDecrement?: (dishId: string, nextQuantity: number) => void;
   onViewCart?: () => void;
+  onMobileCartOpen?: () => void;
+  mobileCartOpen?: boolean;
   className?: string;
 }
 
@@ -44,6 +46,8 @@ export function MenuCartRail({
   onIncrement,
   onDecrement,
   onViewCart,
+  onMobileCartOpen,
+  mobileCartOpen = false,
   className,
 }: MenuCartRailProps) {
   const itemCount =
@@ -235,27 +239,27 @@ export function MenuCartRail({
         )}
       </aside>
 
-      {/* Sticky mobile & tablet cart bar (z-40: above MobileBottomNav z-30, below Dialog z-50) */}
+      {/* Sticky mobile & tablet cart bar (z-40: above MobileBottomNav z-40 on mobile, below Dialog/Sheet z-50/z-60) */}
       {isEmpty ? null : (
         <div
           role="region"
           aria-label="Cart summary"
           data-surface="forest"
-          className="fixed inset-x-0 z-40 px-4 bottom-[calc(77px+env(safe-area-inset-bottom))] md:bottom-[calc(16px+env(safe-area-inset-bottom))] lg:hidden"
+          className="tg-m-cartbar fixed inset-x-0 z-40 px-4 bottom-[calc(64px+env(safe-area-inset-bottom))] md:bottom-[calc(16px+env(safe-area-inset-bottom))] lg:hidden"
         >
-          <div className="mx-auto flex max-w-md items-center justify-between gap-3 rounded-[16px] border border-forest-deep/30 bg-forest p-2 pl-4 text-canvas shadow-rail">
-            <div className="flex min-w-0 items-center gap-3">
+          <div className="mx-auto flex max-w-md items-center justify-between gap-2.5 rounded-[14px] border border-forest-deep/30 bg-forest p-1.5 pl-3 text-canvas shadow-rail md:gap-3 md:rounded-[16px] md:p-2 md:pl-4">
+            <div className="flex min-w-0 items-center gap-2.5 md:gap-3">
               <span
                 aria-hidden="true"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-lime text-forest"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-lime text-forest md:h-9 md:w-9 md:rounded-[12px]"
               >
                 <ShoppingBag className="h-4 w-4" strokeWidth={2} />
               </span>
               <div className="min-w-0 leading-tight">
-                <p className="truncate text-sm font-semibold tabular-nums">
+                <p className="truncate text-[12.5px] font-semibold tabular-nums md:text-sm">
                   {itemLabel} · {formatCurrency(subtotal)}
                 </p>
-                <p className="truncate text-xs text-mist">
+                <p className="truncate text-[10.5px] text-mist md:text-xs">
                   {hasDifferentRestaurant && kitchenName
                     ? `${kitchenName} · Subtotal before delivery fee`
                     : "Subtotal before delivery fee"}
@@ -264,12 +268,14 @@ export function MenuCartRail({
             </div>
             <button
               type="button"
-              onClick={onViewCart}
+              onClick={onMobileCartOpen ?? onViewCart}
               disabled={disabled}
-              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-[12px] bg-lime px-4 text-sm font-semibold text-forest transition-colors hover:bg-lime-deep active:bg-lime-pressed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lime disabled:cursor-not-allowed disabled:bg-disabled-bg disabled:text-disabled-fg"
+              aria-haspopup={onMobileCartOpen ? "dialog" : undefined}
+              aria-expanded={onMobileCartOpen ? mobileCartOpen : undefined}
+              className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1 rounded-[10px] bg-lime px-3 text-[12.5px] font-semibold text-forest transition-colors hover:bg-lime-deep active:bg-lime-pressed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lime disabled:cursor-not-allowed disabled:bg-disabled-bg disabled:text-disabled-fg md:min-h-11 md:gap-1.5 md:rounded-[12px] md:px-4 md:text-sm"
             >
               Review cart
-              <ArrowRight aria-hidden="true" className="h-4 w-4" />
+              <ArrowRight aria-hidden="true" className="h-3.5 w-3.5 md:h-4 md:w-4" />
             </button>
           </div>
         </div>

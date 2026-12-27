@@ -103,7 +103,7 @@ export async function createGroupOrder(
     restaurantName: restaurant.name,
     title: data.title as string,
     shareCode: data.share_code as string,
-    shareUrl: `/api/group-orders/${data.id}?code=${encodeURIComponent(data.share_code as string)}`,
+    shareUrl: `/group/${data.id}?code=${encodeURIComponent(data.share_code as string)}`,
     status: data.status as "OPEN",
     createdAt: data.created_at as string,
   };

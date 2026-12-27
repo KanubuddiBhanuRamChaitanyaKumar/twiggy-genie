@@ -1,1 +1,1 @@
-export { GenieDrawer, type GenieDrawerProps } from "./GenieDrawer";
+export { GenieDrawer, type GenieDrawerHandle, type GenieDrawerProps } from "./GenieDrawer";

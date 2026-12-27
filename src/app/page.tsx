@@ -5,7 +5,7 @@ import { AccountView } from "@/components/account";
 import { AuthScreen } from "@/components/auth/AuthScreen";
 import { CartView, MobileCartSheet, ReplaceCartDialog } from "@/components/cart";
 import { DiscoverView } from "@/components/discover";
-import { GenieDrawer } from "@/components/genie";
+import { GenieDrawer, type GenieDrawerHandle } from "@/components/genie";
 import { MenuView } from "@/components/menu";
 import { OrdersView, type OrderHistoryItem } from "@/components/orders";
 import {
@@ -196,6 +196,7 @@ export default function Home() {
   const [ordersError, setOrdersError] = useState("");
   const [trackingLoading, setTrackingLoading] = useState(false);
   const [trackingError, setTrackingError] = useState("");
+  const genieDrawerRef = useRef<GenieDrawerHandle | null>(null);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
 
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
@@ -1564,7 +1565,19 @@ export default function Home() {
                 }}
               />
             ) : (
-              <MenuView
+              <>
+                <div className="mb-3 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      genieDrawerRef.current?.openGroupOrder(selectedRestaurant.id)
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border-control bg-surface px-3 py-1.5 text-xs font-semibold text-forest shadow-sm transition-colors hover:bg-canvas"
+                  >
+                    Start group order
+                  </button>
+                </div>
+                <MenuView
                 restaurant={selectedRestaurant}
                 dishes={dishes}
                 cart={cart}
@@ -1605,12 +1618,27 @@ export default function Home() {
                 }}
                 mobileCartOpen={mobileCartOpen}
               />
+              </>
             )}
           </>
         )}
 
         {activeTab === "cart" && (
-          <CartView
+          <>
+            {cart?.restaurantId && cart.itemCount > 0 && (
+              <div className="mb-3 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() =>
+                    genieDrawerRef.current?.openGroupOrder(cart.restaurantId ?? undefined)
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border-control bg-surface px-3 py-1.5 text-xs font-semibold text-forest shadow-sm transition-colors hover:bg-canvas"
+                >
+                  Start group order
+                </button>
+              </div>
+            )}
+            <CartView
             cart={cart}
             cartError={cartError}
             isLoadingCart={cartLoading}
@@ -1690,6 +1718,7 @@ export default function Home() {
               void confirmAndPlaceOrder();
             }}
           />
+          </>
         )}
 
         {activeTab === "profile" && (
@@ -1831,6 +1860,7 @@ export default function Home() {
       />
 
       <GenieDrawer
+        drawerRef={genieDrawerRef}
         city={city}
         addresses={addresses}
         selectedAddressId={selectedAddressId}

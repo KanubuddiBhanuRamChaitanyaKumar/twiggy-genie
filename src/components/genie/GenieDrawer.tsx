@@ -4,9 +4,11 @@ import {
   useCallback,
   useEffect,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
   type KeyboardEvent,
+  type Ref,
 } from "react";
 import {
   AlertTriangle,
@@ -111,7 +113,12 @@ interface GroupOrderSummaryItem {
   }>;
 }
 
+export interface GenieDrawerHandle {
+  openGroupOrder: (restaurantId?: string) => void;
+}
+
 export interface GenieDrawerProps {
+  drawerRef?: Ref<GenieDrawerHandle>;
   city: string;
   addresses: Address[];
   selectedAddressId: string;
@@ -258,6 +265,7 @@ function parseSseBlock(block: string): { event: string; data: string } | null {
 }
 
 export function GenieDrawer({
+  drawerRef,
   city,
   addresses,
   selectedAddressId,
@@ -330,6 +338,22 @@ export function GenieDrawer({
 
   // Bonus D time-of-day / honest weather context state
   const [contextBanner, setContextBanner] = useState<ContextBannerState | null>(null);
+
+  useImperativeHandle(
+    drawerRef,
+    () => ({
+      openGroupOrder(restaurantId?: string) {
+        setOpen(true);
+        setGroupPanelOpen(true);
+        setGroupError("");
+        setGroupCopied(false);
+        if (restaurantId?.trim()) {
+          setGroupRestaurantId(restaurantId.trim());
+        }
+      },
+    }),
+    []
+  );
 
   const speakText = useCallback(
     (text: string) => {
@@ -1109,6 +1133,7 @@ export function GenieDrawer({
                 />
                 <IconButton
                   aria-label="Open group order"
+                  title="Group order"
                   variant="ghost"
                   onClick={() => {
                     setGroupPanelOpen((prev) => !prev);
@@ -1219,25 +1244,41 @@ export function GenieDrawer({
                         {activeGroup.status}
                       </Badge>
                     </div>
-                    {activeGroup.shareCode && (
-                      <div className="flex items-center justify-between gap-2 rounded-[10px] border border-border-subtle bg-canvas px-2.5 py-1.5">
-                        <span className="truncate font-mono text-[11px] text-secondary">
-                          Code: {activeGroup.shareCode}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const link = `${window.location.origin}/api/group-orders/${activeGroup.id}?code=${encodeURIComponent(activeGroup.shareCode)}`;
-                            void navigator.clipboard?.writeText(link);
-                            setGroupCopied(true);
-                          }}
-                          className="inline-flex shrink-0 items-center gap-1 font-semibold text-forest"
-                        >
-                          <Copy className="h-3 w-3" />
-                          {groupCopied ? "Copied" : "Copy link"}
-                        </button>
-                      </div>
-                    )}
+                    {activeGroup.shareCode && (() => {
+                      const shareCode = activeGroup.shareCode;
+                      const sharePath =
+                        activeGroup.shareUrl ||
+                        `/group/${activeGroup.id}?code=${encodeURIComponent(shareCode)}`;
+                      return (
+                        <div className="flex items-center justify-between gap-2 rounded-[10px] border border-border-subtle bg-canvas px-2.5 py-1.5">
+                          <span className="truncate font-mono text-[11px] text-secondary">
+                            Code: {shareCode}
+                          </span>
+                          <div className="flex shrink-0 items-center gap-3">
+                            <a
+                              href={sharePath}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-semibold text-forest underline underline-offset-2"
+                            >
+                              Open
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const link = `${window.location.origin}${sharePath}`;
+                                void navigator.clipboard?.writeText(link);
+                                setGroupCopied(true);
+                              }}
+                              className="inline-flex items-center gap-1 font-semibold text-forest"
+                            >
+                              <Copy className="h-3 w-3" />
+                              {groupCopied ? "Copied" : "Copy link"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                     {activeGroup.unresolvedRestrictions &&
                       activeGroup.unresolvedRestrictions.length > 0 && (
                         <p className="rounded-[10px] border border-warning-border bg-warning-bg px-2.5 py-1.5 text-warning-fg">

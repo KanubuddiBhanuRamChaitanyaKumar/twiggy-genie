@@ -7,18 +7,18 @@
 **Twiggy Genie**
 
 ## 2. Short Tagline
-Diet-aware, allergen-safe AI food ordering with human-approval guarantees.
+Diet-aware, allergen-conscious AI food ordering with confirmation-gated checkout.
 
 ## 3. Copy-Paste 3-Line Description (≤ 600 characters)
-Twiggy Genie is a diet-aware, allergen-safe Indian food ordering app (120 restaurants, 3,000 dishes, 6 cities) powered by Gemini AI and an authenticated 8-tool Streamable HTTP MCP server.
-Every safety rule—pre-LLM diet/allergen filtering, prompt-injection isolation, delivery-city matching, >₹2,000 re-confirmation, and single-use checkout approval—is enforced deterministically in TypeScript and PostgreSQL RPCs.
+Twiggy Genie is a diet-aware, allergen-conscious Indian food ordering app (120 restaurants, 3,000 dishes, 6 cities) powered by Gemini AI and an authenticated 8-tool Streamable HTTP MCP server.
+Key safety checks—pre-LLM diet/allergen filtering, prompt-injection mitigation, delivery-city matching, >₹2,000 re-confirmation, and single-use checkout approval—are enforced deterministically in TypeScript and PostgreSQL RPCs.
 Built with Next.js 16, React 19, TypeScript, Tailwind CSS v4, and Supabase with mobile-first checkout, safe reorder, simulated tracking, and password recovery.
 
 ## 4. Problem Statement
 Ordering food online is risky and frustrating for diners with dietary restrictions (vegetarian, eggetarian, Jain) or allergies (peanut, dairy, gluten, shellfish, soy, tree nut, egg). Most platforms bury safety metadata behind promotional banners, while naive AI ordering chatbots can hallucinate dishes, leak unsafe recommendations, fall for prompt injections hidden in restaurant descriptions, confuse browsing cities with delivery addresses, or trigger unwanted order placements and cancellations without explicit user consent.
 
 ## 5. Proposed Solution
-Twiggy Genie pairs a dish-first Indian food ordering experience (`120` restaurants, `3,000` dishes, `6` cities, `8` cuisines) with a server-side Gemini assistant connected through a stateless Streamable HTTP MCP server (`8` typed tools). Every safety rule—diet filtering, allergen exclusion, Jain verification, closed-restaurant blocking, `DELIVERY_CITY_MISMATCH` rejection, single-restaurant cart integrity, `> ₹2,000` re-confirmation, and out-of-band approval for placing or cancelling orders—is enforced deterministically in both TypeScript domain services and PostgreSQL `SECURITY DEFINER` RPCs.
+Twiggy Genie pairs a dish-first Indian food ordering experience (`120` restaurants, `3,000` dishes, `6` cities, `8` cuisines) with a server-side Gemini assistant connected through a stateless Streamable HTTP MCP server (`8` typed tools). Key safety checks—diet filtering, allergen exclusion, Jain verification, closed-restaurant blocking, `DELIVERY_CITY_MISMATCH` rejection, single-restaurant cart integrity, `> ₹2,000` re-confirmation, and out-of-band approval for placing or cancelling orders—are enforced deterministically in both TypeScript domain services and PostgreSQL `SECURITY DEFINER` RPCs.
 
 ## 6. Target Audience
 - Diners with strict dietary rules (`veg`, `eggetarian`, `jain`, `nonveg`) or food allergies.

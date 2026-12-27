@@ -26,6 +26,7 @@ import {
   type CartResult,
 } from "@/lib/domain/cart.service";
 import {
+  SwapCartPartialError,
   swapCartItem,
   swapCartItemSchema,
 } from "@/lib/domain/cart-edit.service";
@@ -37,18 +38,91 @@ import {
 
 const FLAT_DELIVERY_FEE_INR = 30;
 
-function parseStrictTotalBudget(text: string): number | null {
-  if (!text) return null;
-  const match =
-    text.match(
-      /\b(?:total|bill|overall|order)\s+(?:under|below|max(?:imum)?|within|at most|<=?|not more than)\s*(?:₹|rs\.?|inr)?\s*(\d{2,6})\b/i
-    ) ??
-    text.match(
-      /\b(?:under|below|within|max(?:imum)?)\s*(?:₹|rs\.?|inr)?\s*(\d{2,6})\s*(?:total|including delivery|incl\.?\s*delivery|all in)\b/i
-    );
-  if (!match) return null;
-  const value = Number.parseInt(match[1], 10);
+const CLEAR_BUDGET_RE =
+  /\b(no budget(?: limit| cap)?|remove budget|clear budget|budget doesn'?t matter|any budget|ignore budget)\b/i;
+
+const CLEAR_ETA_RE =
+  /\b(no (?:time|eta|delivery) limit|remove (?:time|eta) limit|clear (?:time|eta) limit|(?:time|eta|delivery time) doesn'?t matter|any (?:time|eta))\b/i;
+
+const PER_ITEM_BUDGET_RE =
+  /\b(?:per\s+(?:dish|item|plate|bowl|person)|each\s+(?:dish|item|plate)?\s*(?:under|below|max|<=?)|(?:under|below|max)\s*(?:₹|rs\.?|inr)?\s*[\d,]+(?:\.\d+)?\s*(?:per\s+(?:dish|item|plate|person)|each))\b/i;
+
+function parseAmountNumber(raw: string): number | null {
+  const cleaned = raw.replaceAll(",", "").trim();
+  if (!cleaned) return null;
+  const value = Number.parseFloat(cleaned);
   return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/**
+ * Extracts an explicit strict total-order budget (INR) from natural language.
+ * Handles comma-separated and decimal values (`₹2,000`, `₹300.50`, `Rs. 500`,
+ * `300 rupees`), explicit total phrasing, and combined official requests such
+ * as "Order something spicy under ₹300 that arrives in 30 minutes".
+ *
+ * Returns `null` for per-item caps ("each dish under ₹200") or unrelated
+ * numbers (delivery minutes, quantities).
+ */
+export function parseStrictTotalBudget(text: string): number | null {
+  if (!text) return null;
+  if (PER_ITEM_BUDGET_RE.test(text) && !/\b(total|overall|bill|all\s+in)\b/i.test(text)) {
+    return null;
+  }
+
+  const patterns: RegExp[] = [
+    // Explicit total/bill/order cap with optional currency symbol, commas, decimals
+    /\b(?:total|bill|overall|order)\b.{0,32}?\b(?:under|below|max(?:imum)?|within|at most|<=?|not more than|no more than)\s*(?:₹|rs\.?|inr)?\s*(\d{1,3}(?:,\d{3})+|\d{2,6})(?:\.(\d{1,2}))?(?:\s*(?:rs\.?|inr|rupees?))?\b/i,
+    // Amount explicitly qualified as total / incl. delivery / all in
+    /\b(?:under|below|within|max(?:imum)?|at most|<=?)\s*(?:₹|rs\.?|inr)?\s*(\d{1,3}(?:,\d{3})+|\d{2,6})(?:\.(\d{1,2}))?\s*(?:rs\.?|inr|rupees?)?\s*(?:total|overall|including delivery|incl\.?\s*delivery|with delivery|all in)\b/i,
+    // Currency-qualified ordering budget ("Order something spicy under ₹300 that arrives in 30 minutes")
+    /\b(?:under|below|within|max(?:imum)?|at most|<=?)\s*(?:₹|rs\.?|inr)\s*(\d{1,3}(?:,\d{3})+|\d{2,6})(?:\.(\d{1,2}))?\b/i,
+    // Word currency suffix ("under 300 rupees", "under 2,000 inr")
+    /\b(?:under|below|within|max(?:imum)?|at most|<=?)\s*(\d{1,3}(?:,\d{3})+|\d{2,6})(?:\.(\d{1,2}))?\s*(?:rs\.?|inr|rupees?)\b/i,
+  ];
+
+  for (const re of patterns) {
+    const match = text.match(re);
+    if (!match) continue;
+    const raw = match[2] ? `${match[1]}.${match[2]}` : match[1];
+    const parsed = parseAmountNumber(raw);
+    if (parsed !== null) return parsed;
+  }
+
+  return null;
+}
+
+/**
+ * Resolves the active strict total-order budget across conversation turns.
+ * Persists the most recent explicit budget until the user updates or clears it.
+ */
+export function resolveStrictTotalBudgetFromMessages(
+  messages: ReadonlyArray<{ role: string; text: string }>
+): number | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (msg.role !== "user") continue;
+    if (CLEAR_BUDGET_RE.test(msg.text)) return null;
+    const parsed = parseStrictTotalBudget(msg.text);
+    if (parsed !== null) return parsed;
+  }
+  return null;
+}
+
+/**
+ * Resolves the active strict maximum delivery ETA (minutes) across turns.
+ * Persists the most recent explicit limit until the user updates or clears it.
+ */
+export function resolveMaxEtaMinutesFromMessages(
+  messages: ReadonlyArray<{ role: string; text: string }>
+): number | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (msg.role !== "user") continue;
+    if (CLEAR_ETA_RE.test(msg.text)) return null;
+    const parsed = parseMaxEtaMinutes(msg.text);
+    if (parsed !== null) return parsed;
+  }
+  return null;
 }
 import {
   getTimeOfDayMealContext,
@@ -1316,8 +1390,8 @@ export async function runGeminiAgent(params: {
   const latestUserText =
     params.messages[params.messages.length - 1]?.text ?? "";
   const hinglishHints = parseHinglishHints(latestUserText);
-  const maxEtaMinutes = parseMaxEtaMinutes(latestUserText);
-  const strictTotalBudget = parseStrictTotalBudget(latestUserText);
+  const maxEtaMinutes = resolveMaxEtaMinutesFromMessages(params.messages);
+  const strictTotalBudget = resolveStrictTotalBudgetFromMessages(params.messages);
   const restaurantCoordsById = new Map<string, { latitude: number; longitude: number; city: string }>();
 
   // Load authoritative cart items (for ordinal edit/remove/swap) and address
@@ -1386,13 +1460,67 @@ export async function runGeminiAgent(params: {
   );
 
   // Deterministic Guard 1: Check leading numbered shorthand / ordinals FIRST
-  // (e.g., "1. Let's get that" -> dish #1; "second one's menu" when only 1
-  // restaurant was listed -> clarification instead of silently substituting #1).
+  // (e.g., "Remove the second item" -> authoritative active cart item #2;
+  // "1. Let's get that" -> menu dish #1; "second one's menu" -> restaurant #2).
   const requestedOrdinal = parseOrdinalReference(latestUserText);
   let ordinalResolvedDish = false;
+  let ordinalResolvedCartItem = false;
   if (requestedOrdinal !== null) {
-    const ordinalTarget = inferOrdinalTarget(latestUserText, lastListKind);
-    if (ordinalTarget) {
+    const cartItems = activeCartDetails?.items ?? [];
+    const ordinalTarget = inferOrdinalTarget(
+      latestUserText,
+      lastListKind,
+      cartItems.length > 0
+    );
+    if (ordinalTarget === "cart") {
+      if (requestedOrdinal > cartItems.length) {
+        const list = cartItems
+          .slice(0, 10)
+          .map(
+            (item, idx) =>
+              `${idx + 1}. **${item.name}** × ${item.quantity} (₹${item.line_total})`
+          )
+          .join("\n");
+        const cartReply =
+          cartItems.length === 1
+            ? `Your cart currently has only **1** item:\n\n${list}\n\nThere isn't a #${requestedOrdinal} item to edit — would you like to update or remove **${cartItems[0].name}** instead?`
+            : `Your cart currently has **${cartItems.length}** items:\n\n${list}\n\nThere isn't a #${requestedOrdinal} item — which item number would you like to edit?`;
+        return {
+          reply: cartReply,
+          model,
+          toolEvents: [],
+          orderPreview: null,
+          pendingApprovals: [],
+          cartChanged: false,
+          activeOrderId: null,
+          sessionMemory: {
+            lastRestaurants: restaurantMemory,
+            lastDishes: dishMemory,
+            activeRestaurantId,
+            activeRestaurantName,
+            activeDishId,
+            activeDishName,
+            lastListKind,
+            activeOrderId: rememberedOrderId,
+          },
+          metrics: {
+            turnsUsed: 0,
+            toolCallsExecuted: 0,
+            duplicateCallsBlocked: 0,
+            budgetLimited: false,
+            synthesizedFallback: false,
+            durationMs: Date.now() - startedAt,
+          },
+        };
+      }
+
+      const targetCartItem = cartItems[requestedOrdinal - 1];
+      activeDishId = targetCartItem.dish_id;
+      activeDishName = targetCartItem.name;
+      activeRestaurantId = activeCartDetails?.restaurantId;
+      activeRestaurantName = activeCartDetails?.restaurantName;
+      ordinalResolvedCartItem = true;
+    } else if (ordinalTarget) {
       const clarification = buildOutOfRangeOrdinalReply({
         target: ordinalTarget,
         ordinal: requestedOrdinal,
@@ -1445,9 +1573,10 @@ export async function runGeminiAgent(params: {
   // - Exact full variant name (e.g., "Veg Hakka Noodles (Combo)") resolves uniquely.
   // - Base name with multiple variants (e.g., "Add Veg Hakka Noodles") pauses
   //   with exact variant details (price, rating, spice, prep time) — never guesses.
-  const dishResolution = ordinalResolvedDish
-    ? ({ kind: "none" } as const)
-    : resolveDishMention(latestUserText, dishMemory);
+  const dishResolution =
+    ordinalResolvedDish || ordinalResolvedCartItem
+      ? ({ kind: "none" } as const)
+      : resolveDishMention(latestUserText, dishMemory);
 
   if (dishResolution.kind === "unique") {
     activeDishId = dishResolution.dish.id;
@@ -2163,12 +2292,29 @@ export async function runGeminiAgent(params: {
         }
 
         // Deterministic strict-ETA and strict-total-budget guards (code-enforced,
-        // NOT prompt-only) before cart additions inside Genie.
+        // fail-closed when required dish/restaurant/address data cannot be verified).
         if (call.name === "add_to_cart" && (maxEtaMinutes !== null || strictTotalBudget !== null)) {
           const parsedAdd = addToCartSchema.safeParse(call.args);
           if (parsedAdd.success) {
             const targetDish = await getDishById(parsedAdd.data.dishId).catch(() => null);
-            if (targetDish) {
+            if (!targetDish) {
+              if (maxEtaMinutes !== null || strictTotalBudget !== null) {
+                const errCode = maxEtaMinutes !== null ? "ETA_UNVERIFIABLE" : "BUDGET_UNVERIFIABLE";
+                const msg =
+                  maxEtaMinutes !== null
+                    ? `Could not verify dish preparation time for your strict ${maxEtaMinutes}-minute ETA limit.`
+                    : `Could not verify dish price for your strict total budget limit of ₹${strictTotalBudget}.`;
+                toolEvents.push({ name: call.name, status: "error", summary: msg });
+                emit({ type: "tool", phase: "result", name: call.name, status: "error", summary: msg });
+                responseParts[idx] = {
+                  functionResponse: {
+                    name: call.name,
+                    response: { error: errCode, message: msg },
+                  },
+                };
+                continue;
+              }
+            } else {
               if (maxEtaMinutes !== null) {
                 const targetRest = await getRestaurantById(targetDish.restaurant_id).catch(() => null);
                 const etaCheck = evaluateDeliveryEtaConstraint({
@@ -2239,6 +2385,51 @@ export async function runGeminiAgent(params: {
               },
             };
             continue;
+          }
+
+          // Enforce strict ETA (fail-closed) on replacement dishes during swap_cart_item.
+          if (maxEtaMinutes !== null && call.name === "swap_cart_item") {
+            const parsedSwapEta = swapCartItemSchema.safeParse(call.args);
+            if (parsedSwapEta.success) {
+              const newDish = await getDishById(parsedSwapEta.data.newDishId).catch(() => null);
+              if (!newDish) {
+                const msg = `Could not verify replacement dish preparation time for your strict ${maxEtaMinutes}-minute ETA limit.`;
+                toolEvents.push({ name: call.name, status: "error", summary: msg });
+                emit({ type: "tool", phase: "result", name: call.name, status: "error", summary: msg });
+                responseParts[idx] = {
+                  functionResponse: {
+                    name: call.name,
+                    response: { error: "ETA_UNVERIFIABLE", message: msg },
+                  },
+                };
+                continue;
+              }
+              const targetRest = await getRestaurantById(newDish.restaurant_id).catch(() => null);
+              const etaCheck = evaluateDeliveryEtaConstraint({
+                restaurantLocation: targetRest
+                  ? { latitude: Number(targetRest.latitude), longitude: Number(targetRest.longitude) }
+                  : null,
+                restaurantCity: targetRest?.city ?? "",
+                preparationMinutes: Number(newDish.prep_minutes ?? 0),
+                deliveryAddress: etaDeliveryAddress,
+                maxEtaMinutes,
+              });
+              if (etaCheck.status !== "ok" || etaCheck.withinLimit !== true) {
+                const errCode = etaCheck.status === "ok" ? "ETA_LIMIT_EXCEEDED" : "ETA_UNVERIFIABLE";
+                const msg =
+                  etaCheck.reason ||
+                  `Replacement dish cannot be verified to arrive within ${maxEtaMinutes} minutes.`;
+                toolEvents.push({ name: call.name, status: "error", summary: msg });
+                emit({ type: "tool", phase: "result", name: call.name, status: "error", summary: msg });
+                responseParts[idx] = {
+                  functionResponse: {
+                    name: call.name,
+                    response: { error: errCode, message: msg },
+                  },
+                };
+                continue;
+              }
+            }
           }
 
           // Enforce strict total budget (subtotal + ₹30 delivery fee) on qty edits & swaps too.
@@ -2329,6 +2520,30 @@ export async function runGeminiAgent(params: {
               },
             };
           } catch (editError) {
+            if (editError instanceof SwapCartPartialError) {
+              // A mutation may have occurred — force frontend cart refresh & clear stale preview.
+              cartChanged = true;
+              orderPreview = null;
+              const summary = editError.reconciliation.rolledBack
+                ? "Swap could not remove the original item; replacement was reverted. Cart refreshed."
+                : "Swap partially completed — please review your cart before ordering.";
+              toolEvents.push({ name: call.name, status: "error", summary });
+              emit({ type: "tool", phase: "result", name: call.name, status: "error", summary });
+              responseParts[idx] = {
+                functionResponse: {
+                  name: call.name,
+                  response: {
+                    error: editError.message,
+                    partialSwap: true,
+                    rolledBack: editError.reconciliation.rolledBack,
+                    reconciledCart: editError.reconciliation.cart,
+                    message:
+                      "Do NOT claim the swap succeeded. Inform the user clearly about the authoritative reconciled cart state and ask them to review their cart.",
+                  },
+                },
+              };
+              continue;
+            }
             const errMsg =
               editError instanceof Error ? editError.message : "CART_UPDATE_FAILED";
             const summary = summarizeToolEvent(call.name, "error", null, errMsg);

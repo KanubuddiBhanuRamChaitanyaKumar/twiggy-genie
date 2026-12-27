@@ -523,6 +523,43 @@ const mockAdmin = {
       }
       return { data: buildCartResult(), error: null };
     }
+    if (fnName === "update_cart_item_atomic") {
+      if (!runtimeState.cart) return { data: null, error: { message: "ACTIVE_CART_NOT_FOUND" } };
+      const dishId = String(params.p_dish_id ?? "");
+      const qty = Number(params.p_quantity ?? 0);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 50) {
+        return { data: null, error: { message: "INVALID_QUANTITY" } };
+      }
+      const existing = runtimeState.cartItems.get(dishId);
+      if (!existing) return { data: null, error: { message: "CART_ITEM_NOT_FOUND" } };
+      const dish = dishes.find((d) => d.id === dishId);
+      const rest = dish ? restaurants.find((r) => r.id === dish.restaurant_id) : undefined;
+      if (!rest || !rest.is_open) return { data: null, error: { message: "RESTAURANT_CLOSED" } };
+      if (dish) {
+        if (runtimeState.profile.diet === "veg" && dish.veg_type !== "veg") {
+          return { data: null, error: { message: `DIET_VIOLATION: ${dish.name}` } };
+        }
+        if (runtimeState.profile.diet === "jain" && (dish.veg_type !== "veg" || !dish.jain_friendly)) {
+          return { data: null, error: { message: `JAIN_DIET_VIOLATION: ${dish.name}` } };
+        }
+        const blocked = new Set(runtimeState.profile.allergens.map((a) => a.toLowerCase()));
+        const conflicts = dish.allergens.filter((a) => blocked.has(a.toLowerCase()));
+        if (conflicts.length > 0) {
+          return { data: null, error: { message: `ALLERGEN_VIOLATION: ${conflicts.join(", ")}` } };
+        }
+      }
+      existing.quantity = qty;
+      return { data: buildCartResult(), error: null };
+    }
+    if (fnName === "remove_from_cart_atomic") {
+      if (!runtimeState.cart) return { data: null, error: { message: "ACTIVE_CART_NOT_FOUND" } };
+      const dishId = String(params.p_dish_id ?? "");
+      if (!runtimeState.cartItems.has(dishId)) {
+        return { data: null, error: { message: "CART_ITEM_NOT_FOUND" } };
+      }
+      runtimeState.cartItems.delete(dishId);
+      return { data: buildCartResult(), error: null };
+    }
     return { data: null, error: { code: "PGRST202", message: `Unknown RPC: ${fnName}` } };
   },
 };

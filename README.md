@@ -108,7 +108,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for Mermaid diagrams, ownership model, co
 
 ## Database Setup & Migrations (`supabase/migrations/`)
 
-10 ordered migration files targeting Supabase project `fzmzwizallptastezyvl`:
+11 ordered migration files targeting Supabase project `fzmzwizallptastezyvl`:
 
 1. `20261222000000_baseline_schema.sql` — idempotent baseline tables, RLS, `on_auth_user_created` trigger, core RPCs. *(Note: this file retains draft cart status `'converted'`; superseded by migration 10 below to match the live `carts_status_check` constraint `'checked_out'`.)*
 2. `20261223101500_replace_cart_atomic.sql` — atomic cross-restaurant cart replacement.
@@ -135,7 +135,7 @@ node scripts/import-dataset.mjs
 Judges and reviewers can test Twiggy Genie without manual assistance:
 
 - **Web App:** Sign up directly on [https://twiggy-genie-six-gamma.vercel.app](https://twiggy-genie-six-gamma.vercel.app) using any valid email and 8+ character password (`POST /api/auth/signup`). If email confirmation is enabled on Supabase, confirm via email before logging in.
-- **Automated / MCP Evaluators:** Provision an isolated synthetic test identity with a pre-seeded default address via `POST https://twiggy-genie-six-gamma.vercel.app/api/eval/token` (rate-limited at 10/min per IP hash and 60/hr globally). No personal credentials are required or exposed.
+- **Automated / MCP Evaluators:** Provision an isolated synthetic test identity with a pre-seeded default address via `POST https://twiggy-genie-six-gamma.vercel.app/api/eval/token` (rate-limited at 30/min per IP hash and 120/hr globally). No personal credentials are required or exposed.
 
 ## MCP Server (`/mcp`) & Exact 8 Tool Contracts
 

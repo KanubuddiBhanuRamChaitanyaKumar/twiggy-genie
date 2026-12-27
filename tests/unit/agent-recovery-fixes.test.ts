@@ -39,7 +39,13 @@ import {
   evaluateDeliveryEtaConstraint,
   parseMaxEtaMinutes,
 } from "@/lib/domain/eta-filter";
-import { compactToolResultForModel } from "@/lib/ai/gemini-agent";
+import {
+  compactToolResultForModel,
+  parseStrictTotalBudget,
+  resolveMaxEtaMinutesFromMessages,
+  resolveStrictTotalBudgetFromMessages,
+} from "@/lib/ai/gemini-agent";
+import { inferOrdinalTarget } from "@/lib/ai/reference-guards";
 
 const USER_ID = "11111111-1111-4111-8111-111111111111";
 
@@ -408,5 +414,66 @@ describe("score recovery fixes", () => {
     expect(sql).toContain("SET status = 'checked_out'");
     expect(sql).toContain("WHERE status = 'converted'");
     expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.consume_eval_token_rate_limit(text) TO service_role;");
+  });
+
+  it("inferOrdinalTarget routes cart-edit ordinals to active cart while preserving menu/restaurant ordinals", () => {
+    // Reproduces judge defect: "Remove the second item" with active cart must target "cart", not "dishes".
+    expect(inferOrdinalTarget("Remove the second item", "dishes", true)).toBe("cart");
+    expect(inferOrdinalTarget("Reduce the first item to 1", "dishes", true)).toBe("cart");
+    expect(inferOrdinalTarget("Swap the 2nd item", "restaurants", true)).toBe("cart");
+    // Menu and restaurant selection ordinals remain unchanged.
+    expect(inferOrdinalTarget("Add the second dish", "dishes", true)).toBe("dishes");
+    expect(inferOrdinalTarget("Show the second restaurant", "dishes", true)).toBe("restaurants");
+    // Without active cart items, falls back to dishes cleanly.
+    expect(inferOrdinalTarget("Remove the second item", "dishes", false)).toBe("dishes");
+  });
+
+  it("parseStrictTotalBudget handles commas, decimals, official combined prompts, and excludes per-item/ETA numbers", () => {
+    expect(parseStrictTotalBudget("Order under ₹300")).toBe(300);
+    expect(parseStrictTotalBudget("Under ₹300 including delivery")).toBe(300);
+    expect(
+      parseStrictTotalBudget("Order something spicy under ₹300 that arrives in 30 minutes")
+    ).toBe(300);
+    expect(parseStrictTotalBudget("Total under ₹2,000")).toBe(2000);
+    expect(parseStrictTotalBudget("Total under ₹300.50")).toBe(300.5);
+    expect(parseStrictTotalBudget("Keep my bill under 450 rupees")).toBe(450);
+    expect(parseStrictTotalBudget("Show dishes each under ₹200")).toBeNull();
+    expect(parseStrictTotalBudget("Find food arriving in 30 minutes")).toBeNull();
+  });
+
+  it("persists and clears strict total budget and ETA limits across multi-turn conversations", () => {
+    expect(
+      resolveStrictTotalBudgetFromMessages([
+        { role: "user", text: "Order something spicy under ₹300 that arrives in 30 minutes" },
+        { role: "assistant", text: "Here are some options." },
+        { role: "user", text: "Swap the first item" },
+      ])
+    ).toBe(300);
+    expect(
+      resolveStrictTotalBudgetFromMessages([
+        { role: "user", text: "Total under ₹300" },
+        { role: "user", text: "No budget limit anymore" },
+      ])
+    ).toBeNull();
+
+    expect(
+      resolveMaxEtaMinutesFromMessages([
+        { role: "user", text: "Find food arriving within 30 minutes" },
+        { role: "assistant", text: "Here are fast options." },
+        { role: "user", text: "Swap paneer for another dish" },
+      ])
+    ).toBe(30);
+    expect(
+      resolveMaxEtaMinutesFromMessages([
+        { role: "user", text: "Within 30 minutes" },
+        { role: "user", text: "Wait, make it under 45 minutes" },
+      ])
+    ).toBe(45);
+    expect(
+      resolveMaxEtaMinutesFromMessages([
+        { role: "user", text: "Within 30 minutes" },
+        { role: "user", text: "No time limit" },
+      ])
+    ).toBeNull();
   });
 });

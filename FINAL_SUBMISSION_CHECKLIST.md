@@ -21,7 +21,7 @@ Items marked **[DONE]** are verified from repository code, migrations, Git histo
 - **[PARTIAL / CAVEAT]** **Vercel Dashboard SHA Badge:** Browser session not signed in (`vercel.com/login`); Deployment ID / commit-SHA badge in the Vercel UI was not directly inspected. Verify manually before submitting.
 
 ## 2. Synchronized Documentation & Packaging
-- **[DONE]** `README.md` — aligned with `1e2b711`, exact 8 MCP tool schemas, 10 migrations / 14 RPCs, security/address/recovery/performance updates, separate Gemini eval tables, honest limitations.
+- **[DONE]** `README.md` — aligned with latest functional release, exact 8 MCP tool schemas, **11 migrations** / 14 RPCs, security/address/recovery/performance updates, separate Gemini eval tables, honest limitations.
 - **[DONE]** `ARCHITECTURE.md` — Mermaid diagrams (system, checkout confirmation, AMR password recovery), 14 RPCs, trust boundaries, trade-offs.
 - **[DONE]** `SUBMISSION.md` — copy-paste 3-line description (≤ 600 chars), all form sections, AI usage disclosure, honest scope.
 - **[DONE]** `DEMO_SCRIPT.md` — 2–3 minute demo flow updated for saved address selection, city mismatch, two-step Verify → Place, and safe reorder.
@@ -32,12 +32,12 @@ Items marked **[DONE]** are verified from repository code, migrations, Git histo
 
 | Historical Concern | Current Status | Evidence / Note |
 | --- | --- | --- |
-| Incomplete base schema / RLS / grants / RPC migration docs | **Resolved with evidence** | 10 ordered migrations in `supabase/migrations/` & 14 live RPCs documented in `README.md` / `ARCHITECTURE.md`. *(Draft `'converted'` in baseline file honestly noted as superseded by `20261227010000`.)* |
-| Outdated README & ARCHITECTURE | **Resolved with evidence** | Synchronized to functional commit `1e2b711` and all subsequent security/UX/auth/perf changes. |
+| Incomplete base schema / RLS / grants / RPC migration docs | **Resolved with evidence** | **11** ordered migrations in `supabase/migrations/` & 14 live RPCs documented in `README.md` / `ARCHITECTURE.md`. *(Draft `'converted'` in baseline file superseded by `20261227010000` and aligned by `20261227020000`.)* |
+| Outdated README & ARCHITECTURE | **Resolved with evidence** | Synchronized to latest functional release (incl. `cbee04b` and differential defect fixes) and all security/UX/auth/perf changes. |
 | Missing or outdated submission kit | **Resolved with evidence** | `SUBMISSION.md`, `DEMO_SCRIPT.md`, and this checklist/walkthrough guide synchronized. |
 | Empty-cart MCP behavior | **Resolved with evidence** | `view_cart` in `src/lib/mcp/server.ts` returns empty cart on `ACTIVE_CART_NOT_FOUND` only (verified live on prod). |
 | Order lifecycle advancement & scheduler limitations | **Genuine remaining limitation** | Simulator advances on track/list/SSE via CAS + `advance_due_orders()` SQL RPC live; `pg_cron` not enabled on free-tier DB and `CRON_SECRET` unset. |
-| Evaluation-token rate limits | **Resolved with evidence** | Persistent `eval_token_rate_limits` (10/min per IP hash, 60/hr global) via `consume_eval_token_rate_limit`. |
+| Evaluation-token rate limits | **Resolved with evidence** | Persistent `eval_token_rate_limits` (**30/min per IP hash, 120/hr globally**) via `consume_eval_token_rate_limit` (`20261227020000`, verified live on `fzmzwizallptastezyvl`). |
 | Historical Gemini eval failures & rate limits | **Partially resolved** | Historical `23/40` (`13` rate-limited, `4` phrasing misses); targeted post-fix reruns `3/4`, `12/13`, and `2/2` (`d33`/`d40`), all `0` violations / `0` unauthorized. Fresh single `40/40` run deferred to conserve quota. |
 | External MCP approval trust boundaries | **Genuine remaining limitation** | Dual-auth (`cookie` or `Bearer JWT`) proves authenticated consent, not cryptographic physical human presence (explicitly documented). |
 | Stale approval after cart modifications | **Resolved with evidence** | `20261227000000` adds `update_cart_item_atomic` / `remove_from_cart_atomic`, canonical snapshot validation, shared advisory lock, sibling expiry; fail-closed TS services. |
@@ -53,7 +53,7 @@ Items marked **[DONE]** are verified from repository code, migrations, Git histo
 - **[MANUAL]** Record your **2–3 minute demo video** following `DEMO_SCRIPT.md` and upload it (YouTube unlisted / Loom / Drive with link-viewing enabled). *Never submit a placeholder URL.*
 - **[MANUAL]** Capture and attach **final screenshots** of the live app if requested by the form (Discover desktop & mobile, Menu mobile, Cart & Verify → Place, Genie Drawer with tool trace, Orders Tracking, Account saved addresses).
 - **[MANUAL]** Test **Forgot password?** once with your own inbox to confirm Brevo SMTP delivers the email and completes reset via `/reset-password`.
-- **[MANUAL]** Confirm the active **Vercel Production deployment** badge shows `1e2b711` (or the subsequent docs-only commit) in your signed-in Vercel dashboard.
+- **[MANUAL]** Confirm the active **Vercel Production deployment** badge shows the latest functional/docs commit in your signed-in Vercel dashboard.
 - **[MANUAL]** Open GitHub, Live App, and Demo Video URLs in an **incognito window** to verify zero unexpected permission walls.
 - **[MANUAL]** Copy fields from `SUBMISSION.md` into the hackathon submission form (use the 3-line description ≤ 600 chars) and submit manually before **Dec 27, 2026, 11:59 PM IST**. Keep deployment live through **Jan 31, 2027**.
 - **[MANUAL — Optional]** Enable `pg_cron` or set `CRON_SECRET` if you want autonomous background order progression with zero active viewers.

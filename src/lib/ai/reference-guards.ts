@@ -113,14 +113,26 @@ export function parseOrdinalReference(text: string): number | null {
   return null;
 }
 
+export function isCartEditIntent(text: string): boolean {
+  const lower = text.toLowerCase();
+  return /\b(remove|delete|drop|clear|reduce|decrease|lower|change\s+(?:the\s+)?(?:qty|quantity)|set\s+(?:the\s+)?(?:qty|quantity)|swap|replace|take\s+out|from\s+(?:my\s+)?cart|in\s+(?:my\s+)?cart)\b/.test(
+    lower
+  );
+}
+
 export function inferOrdinalTarget(
   text: string,
-  lastListKind?: "restaurants" | "dishes"
-): "restaurants" | "dishes" | null {
+  lastListKind?: "restaurants" | "dishes",
+  hasActiveCartItems = false
+): "restaurants" | "dishes" | "cart" | null {
   const lower = text.toLowerCase();
 
   if (/\b(restaurant|spot|place|cafe|kitchen|hotel|menu)\b/.test(lower)) {
     return "restaurants";
+  }
+
+  if (hasActiveCartItems && isCartEditIntent(lower)) {
+    return "cart";
   }
 
   if (

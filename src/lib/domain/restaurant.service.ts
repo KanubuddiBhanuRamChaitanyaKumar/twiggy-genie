@@ -2,9 +2,12 @@
 import "server-only";
 
 import { calculateDeliveryEta } from "@/lib/domain/eta.service";
+import { assertDishAllowed } from "@/lib/domain/safety.service";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import {
   searchRestaurantsSchema,
+  type Allergen,
+  type Diet,
   type SearchRestaurantsInput,
 } from "@/lib/validation/schemas";
 
@@ -86,16 +89,26 @@ async function fetchEligibleRestaurantIdsForDiet(
 }
 
 async function fetchMinPrepMinutesByRestaurant(
-  restaurantIds: string[]
+  restaurantIds: string[],
+  eligibility?: {
+    diet?: Diet;
+    allergens?: Allergen[];
+  }
 ): Promise<Map<string, number>> {
   const minPrep = new Map<string, number>();
   if (restaurantIds.length === 0) return minPrep;
+
+  const profileDiet: Diet = eligibility?.diet ?? "any";
+  const profileAllergens: Allergen[] = eligibility?.allergens ?? [];
+  const shouldCheckSafety =
+    (profileDiet !== "any" && profileDiet !== "nonveg") ||
+    profileAllergens.length > 0;
 
   const supabase = getSupabaseAdmin();
   for (let offset = 0; ; offset += DISH_PAGE_SIZE) {
     const { data, error } = await supabase
       .from("dishes")
-      .select("restaurant_id, prep_minutes")
+      .select("restaurant_id, prep_minutes, veg_type, jain_friendly, allergens")
       .in("restaurant_id", restaurantIds)
       .order("id", { ascending: true })
       .range(offset, offset + DISH_PAGE_SIZE - 1);
@@ -109,6 +122,31 @@ async function fetchMinPrepMinutesByRestaurant(
       const restId = String(row.restaurant_id ?? "");
       const prep = Number(row.prep_minutes);
       if (!restId || !Number.isFinite(prep) || prep < 0) continue;
+
+      if (shouldCheckSafety) {
+        try {
+          assertDishAllowed(
+            {
+              id: "",
+              restaurant_id: restId,
+              name: "",
+              veg_type: (row.veg_type ?? "nonveg") as "veg" | "egg" | "nonveg",
+              jain_friendly: Boolean(row.jain_friendly),
+              spice_level: 0,
+              allergens: Array.isArray(row.allergens)
+                ? row.allergens.map((a) => String(a))
+                : [],
+              price: 1,
+              prep_minutes: prep,
+              rating: 0,
+            },
+            { diet: profileDiet, allergens: profileAllergens }
+          );
+        } catch {
+          continue;
+        }
+      }
+
       const existing = minPrep.get(restId);
       if (existing === undefined || prep < existing) {
         minPrep.set(restId, prep);
@@ -125,7 +163,7 @@ async function fetchMinPrepMinutesByRestaurant(
 
 export async function searchRestaurants(
   input: SearchRestaurantsInput,
-  options?: { userId?: string }
+  options?: { userId?: string; allergens?: Allergen[] }
 ): Promise<RestaurantSearchResult> {
   // Validate all incoming search parameters.
   const filters = searchRestaurantsSchema.parse(input);
@@ -236,7 +274,11 @@ export async function searchRestaurants(
         r.city.trim().toLowerCase() === addrCity.toLowerCase()
     );
     const minPrepByRest = await fetchMinPrepMinutesByRestaurant(
-      sameCityRestaurants.map((r) => r.id)
+      sameCityRestaurants.map((r) => r.id),
+      {
+        diet: filters.diet,
+        allergens: options?.allergens,
+      }
     );
 
     const etaFiltered: Restaurant[] = [];

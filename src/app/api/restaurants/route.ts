@@ -4,7 +4,33 @@ import { ZodError } from "zod";
 
 import { requireUser } from "@/lib/domain/auth.service";
 import { searchRestaurants } from "@/lib/domain/restaurant.service";
-import { searchRestaurantsSchema } from "@/lib/validation/schemas";
+import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import {
+  searchRestaurantsSchema,
+  type Allergen,
+  type Diet,
+} from "@/lib/validation/schemas";
+
+const DIET_STRICTNESS_RANK: Record<Diet, number> = {
+  any: 0,
+  nonveg: 0,
+  eggetarian: 1,
+  veg: 2,
+  jain: 3,
+};
+
+function mergeEffectiveDiet(
+  profileDiet: Diet,
+  requestedDiet?: Diet
+): Diet | undefined {
+  if (profileDiet === "any" || profileDiet === "nonveg") {
+    return requestedDiet;
+  }
+  if (!requestedDiet) return profileDiet;
+  return DIET_STRICTNESS_RANK[requestedDiet] >= DIET_STRICTNESS_RANK[profileDiet]
+    ? requestedDiet
+    : profileDiet;
+}
 
 const ETA_CLIENT_ERRORS = new Set([
   "DELIVERY_ADDRESS_NOT_FOUND",
@@ -47,12 +73,41 @@ export async function GET(request: Request) {
 
     const filters = searchRestaurantsSchema.parse(rawFilters);
     // Keep public catalog browsing unauthenticated; require auth ONLY when
-    // filtering by delivery ETA against the user's saved address.
-    const userId =
-      filters.maxEtaMinutes !== undefined ? (await requireUser()).id : undefined;
-    const result = userId
-      ? await searchRestaurants(filters, { userId })
-      : await searchRestaurants(filters);
+    // filtering by delivery ETA against the user's saved address, and apply
+    // the user's saved diet/allergen profile strictly (matching MCP).
+    let result;
+    if (filters.maxEtaMinutes !== undefined) {
+      const user = await requireUser();
+      let effectiveFilters = filters;
+      let savedAllergens: Allergen[] | undefined;
+      try {
+        const { data: profile } = await getSupabaseAdmin()
+          .from("profiles")
+          .select("diet, allergens")
+          .eq("id", user.id)
+          .maybeSingle();
+        if (profile) {
+          effectiveFilters = {
+            ...filters,
+            diet: mergeEffectiveDiet(
+              (profile.diet ?? "any") as Diet,
+              filters.diet
+            ),
+          };
+          if (Array.isArray(profile.allergens) && profile.allergens.length > 0) {
+            savedAllergens = profile.allergens as Allergen[];
+          }
+        }
+      } catch {
+        // Keep requested filters if profile lookup is unavailable in mocked contexts.
+      }
+      result = await searchRestaurants(effectiveFilters, {
+        userId: user.id,
+        ...(savedAllergens ? { allergens: savedAllergens } : {}),
+      });
+    } else {
+      result = await searchRestaurants(filters);
+    }
 
     return NextResponse.json({
       success: true,

@@ -418,7 +418,8 @@ export async function placeOrder(
  */
 export async function trackOrder(
   userId: string,
-  orderId: string
+  orderId: string,
+  options?: { includeItems?: boolean }
 ) {
   if (!userId) {
     throw new Error("AUTHENTICATION_REQUIRED");
@@ -448,32 +449,81 @@ export async function trackOrder(
     throw new Error("ORDER_NOT_FOUND");
   }
 
-  // Automatic lifecycle progression for eligible orders owned by this user.
+  // Skip lifecycle simulator entirely for terminal orders. For active orders,
+  // reuse the already-fetched row to avoid a duplicate SELECT on `orders`.
   let order = initialOrder;
-  try {
-    const step = await advanceOrderIfDue(parsedOrderId.data);
-    if (step.advanced) {
-      const { data: refreshedOrder } = await supabase
-        .from("orders")
-        .select(
-          "id, restaurant_id, status, subtotal, delivery_fee, total_amount, estimated_delivery, created_at, updated_at"
-        )
-        .eq("id", parsedOrderId.data)
-        .eq("user_id", userId)
-        .maybeSingle();
-      if (refreshedOrder) {
-        order = refreshedOrder;
+  const initialStatus = String(initialOrder.status ?? "").toUpperCase();
+  if (initialStatus !== "DELIVERED" && initialStatus !== "CANCELLED") {
+    try {
+      const step = await advanceOrderIfDue(parsedOrderId.data, {
+        knownOrder: {
+          id: String(initialOrder.id),
+          status: String(initialOrder.status),
+          updated_at: String(initialOrder.updated_at),
+        },
+      });
+      if (step.advanced) {
+        const { data: refreshedOrder } = await supabase
+          .from("orders")
+          .select(
+            "id, restaurant_id, status, subtotal, delivery_fee, total_amount, estimated_delivery, created_at, updated_at"
+          )
+          .eq("id", parsedOrderId.data)
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (refreshedOrder) {
+          order = refreshedOrder;
+        }
       }
+    } catch {
+      // Non-fatal: still return the latest persisted order snapshot.
     }
-  } catch {
-    // Non-fatal: still return the latest persisted order snapshot.
   }
 
-  const { data: events, error: eventError } = await supabase
+  const eventsPromise = supabase
     .from("order_events")
     .select("previous_status, new_status, event_source, created_at")
     .eq("order_id", parsedOrderId.data)
     .order("created_at", { ascending: true });
+
+  if (options?.includeItems) {
+    const [eventsRes, itemsRes] = await Promise.all([
+      eventsPromise,
+      supabase
+        .from("order_items")
+        .select("id, dish_id, dish_name, quantity, unit_price")
+        .eq("order_id", parsedOrderId.data)
+        .order("created_at", { ascending: true }),
+    ]);
+
+    if (eventsRes.error) {
+      throw new Error("ORDER_TRACKING_FAILED");
+    }
+    if (itemsRes.error) {
+      throw new Error("ORDER_ITEMS_LOOKUP_FAILED");
+    }
+
+    const items = (itemsRes.data ?? []).map((row) => {
+      const quantity = Number(row.quantity);
+      const unitPrice = Number(row.unit_price);
+      return {
+        id: row.id,
+        dish_id: row.dish_id,
+        dish_name: row.dish_name,
+        quantity,
+        unit_price: unitPrice,
+        line_total: Number((quantity * unitPrice).toFixed(2)),
+      };
+    });
+
+    return {
+      order,
+      events: eventsRes.data ?? [],
+      items,
+    };
+  }
+
+  const { data: events, error: eventError } = await eventsPromise;
 
   if (eventError) {
     throw new Error("ORDER_TRACKING_FAILED");
@@ -724,17 +774,24 @@ export async function listOrders(userId: string) {
   }
 
   let rawOrders = data ?? [];
-  const activeIds = rawOrders
+  const activeRows = rawOrders
     .filter((o) => {
       const st = String(o.status ?? "").toUpperCase();
       return st !== "DELIVERED" && st !== "CANCELLED";
     })
-    .slice(0, 5)
-    .map((o) => String(o.id));
+    .slice(0, 5);
 
-  if (activeIds.length > 0) {
+  if (activeRows.length > 0) {
     const results = await Promise.allSettled(
-      activeIds.map((id) => advanceOrderIfDue(id))
+      activeRows.map((o) =>
+        advanceOrderIfDue(String(o.id), {
+          knownOrder: {
+            id: String(o.id),
+            status: String(o.status),
+            updated_at: String(o.updated_at),
+          },
+        })
+      )
     );
     const anyAdvanced = results.some(
       (r) => r.status === "fulfilled" && r.value.advanced

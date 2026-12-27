@@ -2,7 +2,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireUser } from "@/lib/domain/auth.service";
-import { getOrderItems, trackOrder } from "@/lib/domain/order.service";
+import { trackOrder } from "@/lib/domain/order.service";
 
 interface RouteContext {
   params: Promise<{ orderId: string }>;
@@ -24,13 +24,13 @@ export async function GET(
       );
     }
 
-    const result = await trackOrder(user.id, idCheck.data);
-    const items = await getOrderItems(user.id, result.order.id);
+    const result = await trackOrder(user.id, idCheck.data, {
+      includeItems: true,
+    });
 
     return NextResponse.json({
       success: true,
       ...result,
-      items,
     });
   } catch (error) {
     const message =

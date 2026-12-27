@@ -290,6 +290,7 @@ export default function Home() {
   const cartInFlightSeqRef = useRef<number | null>(null);
   const cartLoadRequestIdRef = useRef(0);
   const cartSessionEpochRef = useRef(0);
+  const trackingInFlightOrderIdRef = useRef<string | null>(null);
 
   const syncCartUiState = useCallback(() => {
     const queue = cartQueueRef.current;
@@ -1235,15 +1236,26 @@ export default function Home() {
         }),
       });
 
+      // Order placed atomically by the server: clear local cart immediately
+      // and transition straight to order tracking without blocking on extra
+      // full cart/orders round trips.
+      cartLoadRequestIdRef.current++;
+      confirmedCartRef.current = null;
+      cartQueueRef.current = [];
+      cartInFlightSeqRef.current = null;
+      setCart(null);
+      setPendingDishId(null);
+      setPendingDishIds(new Set());
+      setIsCartSyncing(false);
       setConfirmOrderDialogOpen(false);
       setTracking(null);
       setActiveOrder(result.order);
       setPreview(null);
       setCartReviewOpen(false);
-      await Promise.all([loadCart(), loadOrders(result.order)]);
       setOrdersFocusDetailsToken((n) => n + 1);
       setActiveTab("orders");
       setNotice("Order placed successfully!");
+      void loadOrders(result.order);
     } catch (err) {
       setError(
         formatUserError(err, "Order placement failed. Please try again.")
@@ -1254,20 +1266,30 @@ export default function Home() {
   }
 
   const trackOrder = useCallback(async (orderId: string) => {
-    setBusy(true);
+    // Prevent overlapping duplicate tracking requests for the same order.
+    if (trackingInFlightOrderIdRef.current === orderId) {
+      return;
+    }
+    trackingInFlightOrderIdRef.current = orderId;
     setTrackingLoading(true);
     setTrackingError("");
     setError("");
     try {
       const result = await api<TrackingData>(`/api/orders/${orderId}/track`);
-      setTracking(result);
+      if (trackingInFlightOrderIdRef.current === orderId) {
+        setTracking(result);
+      }
     } catch (err) {
       const msg = formatUserError(err, "Tracking failed. Please try again.");
-      setTrackingError(msg);
-      setError(msg);
+      if (trackingInFlightOrderIdRef.current === orderId) {
+        setTrackingError(msg);
+        setError(msg);
+      }
     } finally {
-      setTrackingLoading(false);
-      setBusy(false);
+      if (trackingInFlightOrderIdRef.current === orderId) {
+        trackingInFlightOrderIdRef.current = null;
+        setTrackingLoading(false);
+      }
     }
   }, []);
 

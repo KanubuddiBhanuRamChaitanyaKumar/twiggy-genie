@@ -97,6 +97,7 @@ export async function advanceOrderIfDue(
   options?: {
     nowMs?: number;
     stageDurationsMs?: Record<AdvanceableOrderStatus, number>;
+    knownOrder?: { id: string; status: string; updated_at: string };
   }
 ): Promise<AdvanceCheckResult> {
   const parsedOrderId = z.string().uuid().safeParse(orderId);
@@ -108,14 +109,20 @@ export async function advanceOrderIfDue(
   const nowMs = options?.nowMs ?? Date.now();
   const durations = options?.stageDurationsMs ?? getLifecycleStageDurationsMs();
 
-  const { data: order, error: lookupError } = await supabase
-    .from("orders")
-    .select("id, status, updated_at")
-    .eq("id", parsedOrderId.data)
-    .maybeSingle();
+  let order: { id: string; status: string; updated_at: string } | null = null;
+  if (options?.knownOrder && options.knownOrder.id === parsedOrderId.data) {
+    order = options.knownOrder;
+  } else {
+    const { data, error: lookupError } = await supabase
+      .from("orders")
+      .select("id, status, updated_at")
+      .eq("id", parsedOrderId.data)
+      .maybeSingle();
 
-  if (lookupError) {
-    throw new Error("ORDER_STATUS_LOOKUP_FAILED");
+    if (lookupError) {
+      throw new Error("ORDER_STATUS_LOOKUP_FAILED");
+    }
+    order = data;
   }
 
   if (!order) {

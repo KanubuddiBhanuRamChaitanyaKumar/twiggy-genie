@@ -84,13 +84,28 @@ export async function approveOrderConfirmation(
       throw new Error("CONFIRMATION_EXPIRED");
     }
 
-    const { data: activeCart } = await admin
-      .from("carts")
-      .select("id, restaurant_id, status")
-      .eq("id", confRow.cart_id)
-      .eq("user_id", userId)
-      .eq("status", "active")
-      .maybeSingle();
+    const snapshotItems = Array.isArray(
+      (confRow.snapshot as { items?: unknown } | null)?.items
+    )
+      ? ((confRow.snapshot as { items: Array<{ dishId?: string; quantity?: number; unitPrice?: number }> }).items)
+      : null;
+
+    // Fetch active cart and live cart items in parallel (saves 1 DB round trip).
+    const [{ data: activeCart }, liveItemsResult] = await Promise.all([
+      admin
+        .from("carts")
+        .select("id, restaurant_id, status")
+        .eq("id", confRow.cart_id)
+        .eq("user_id", userId)
+        .eq("status", "active")
+        .maybeSingle(),
+      snapshotItems
+        ? admin
+            .from("cart_items")
+            .select("dish_id, quantity, unit_price")
+            .eq("cart_id", confRow.cart_id)
+        : Promise.resolve({ data: null }),
+    ]);
 
     if (!activeCart) {
       throw new Error("CONFIRMATION_EXPIRED");
@@ -107,17 +122,8 @@ export async function approveOrderConfirmation(
       throw new Error("CONFIRMATION_EXPIRED");
     }
 
-    const snapshotItems = Array.isArray(
-      (confRow.snapshot as { items?: unknown } | null)?.items
-    )
-      ? ((confRow.snapshot as { items: Array<{ dishId?: string; quantity?: number; unitPrice?: number }> }).items)
-      : null;
-
     if (snapshotItems) {
-      const { data: liveItems } = await admin
-        .from("cart_items")
-        .select("dish_id, quantity, unit_price")
-        .eq("cart_id", confRow.cart_id);
+      const liveItems = liveItemsResult.data;
 
       const normalize = (
         rows: Array<{ dishId: string; quantity: number; unitPrice: number }>

@@ -177,7 +177,7 @@ function consumeAuthErrorFromUrl(): string | null {
 
 export default function Home() {
   const [user, setUser] = useState<User | null>(null);
-  const [authMode, setAuthMode] = useState<"login" | "signup">("login");
+  const [authMode, setAuthMode] = useState<"login" | "signup" | "forgot">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
@@ -516,6 +516,20 @@ export default function Home() {
         const currentUser = await fetchCurrentSession();
         if (cancelled) return;
 
+        if (typeof window !== "undefined") {
+          const url = new URL(window.location.href);
+          if (url.searchParams.get("auth") === "forgot") {
+            setAuthMode("forgot");
+            url.searchParams.delete("auth");
+            const q = url.searchParams.toString();
+            window.history.replaceState(
+              null,
+              "",
+              `${url.pathname}${q ? `?${q}` : ""}${url.hash}`
+            );
+          }
+        }
+
         if (authCallbackErrorRef.current) {
           setError(authCallbackErrorRef.current);
         }
@@ -569,6 +583,22 @@ export default function Home() {
     setNotice("");
 
     try {
+      if (authMode === "forgot") {
+        const result = await api<{ success: boolean; message: string }>(
+          "/api/auth/forgot-password",
+          {
+            method: "POST",
+            body: JSON.stringify({ email }),
+          }
+        );
+
+        setNotice(
+          result.message ||
+            "If an account exists for that email, a password reset link has been sent."
+        );
+        return;
+      }
+
       if (authMode === "signup") {
         const result = await api<{
           user: User;

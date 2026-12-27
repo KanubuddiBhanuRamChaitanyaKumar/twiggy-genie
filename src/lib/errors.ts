@@ -17,6 +17,8 @@ export const AUTH_CALLBACK_ERROR_MESSAGES: Record<string, string> = {
     "Email confirmation link is incomplete or missing a verification code. Please use the latest link from your email or request a new one.",
   confirmation_failed:
     "We could not verify your email confirmation link. It may have expired or already been used. Please try signing in or request a new link.",
+  recovery_failed:
+    "This password reset link is invalid or has expired. Please request a new reset link.",
 };
 
 const KNOWN_ERROR_MESSAGES: Record<string, string> = {
@@ -124,6 +126,20 @@ const KNOWN_ERROR_MESSAGES: Record<string, string> = {
     "Could not load restaurants right now. Please try again.",
   MENU_LOOKUP_FAILED: "Could not load this menu right now. Please try again.",
   LOGOUT_FAILED: "Could not sign you out. Please try again.",
+  PASSWORD_RESET_RATE_LIMITED:
+    "Too many password reset requests. Please wait a few minutes and try again.",
+  PASSWORD_RESET_EMAIL_UNAVAILABLE:
+    "Password reset email delivery is temporarily unavailable. Please try again later.",
+  PASSWORD_RESET_NETWORK_ERROR:
+    "Network error while requesting a password reset. Please check your connection and try again.",
+  PASSWORD_RESET_FAILED:
+    "Could not process your password reset request right now. Please try again.",
+  INVALID_RECOVERY_SESSION:
+    "Your password reset link is invalid or has expired. Please request a new reset link.",
+  PASSWORD_MISMATCH: "New password and confirm password must match.",
+  WEAK_PASSWORD: "Password must be at least 8 characters long.",
+  SAME_PASSWORD:
+    "Please choose a new password that is different from your previous password.",
   INVALID_GENIE_REQUEST: "Please enter a valid message for Twiggy Genie.",
   GENIE_NOT_CONFIGURED:
     "Twiggy Genie AI is not configured right now. Please try again later.",

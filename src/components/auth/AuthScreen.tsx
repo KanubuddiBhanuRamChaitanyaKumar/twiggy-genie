@@ -12,7 +12,7 @@ import {
 import { cn, Toast } from "@/components/ui";
 import { AuthField } from "./AuthField";
 
-export type AuthMode = "login" | "signup";
+export type AuthMode = "login" | "signup" | "forgot";
 
 export interface AuthScreenProps {
   authMode: AuthMode;
@@ -46,6 +46,13 @@ const COPY = {
     footerPrompt: "Already have an account?",
     footerLinkLabel: "Login",
   },
+  forgot: {
+    heading: "Reset your password",
+    subtitle: "Enter your registered email and we'll send you a reset link.",
+    submitLabel: "Send Reset Link",
+    footerPrompt: "Remembered your password?",
+    footerLinkLabel: "Back to Sign In",
+  },
 } as const;
 
 export function AuthScreen({
@@ -69,8 +76,9 @@ export function AuthScreen({
   const [mobileBgFailed, setMobileBgFailed] = useState(false);
 
   const isSignup = authMode === "signup";
+  const isForgot = authMode === "forgot";
   const copy = COPY[authMode];
-  const SubmitIcon = isSignup ? UserPlus : LogIn;
+  const SubmitIcon = isSignup ? UserPlus : isForgot ? Mail : LogIn;
 
   return (
     <div className="relative isolate min-h-dvh overflow-x-hidden bg-auth-canvas">
@@ -215,24 +223,42 @@ export function AuthScreen({
                   required
                 />
 
-                <AuthField
-                  id={`${authMode}-password`}
-                  name="password"
-                  type="password"
-                  label="Password"
-                  placeholder="At least 8 characters"
-                  icon={Lock}
-                  autoComplete={isSignup ? "new-password" : "current-password"}
-                  value={password}
-                  onChange={(event) => onPasswordChange(event.target.value)}
-                  minLength={8}
-                  disabled={busy}
-                  required
-                  showPassword={showPassword}
-                  onTogglePassword={() =>
-                    setShowPassword((current) => !current)
-                  }
-                />
+                {!isForgot ? (
+                  <AuthField
+                    id={`${authMode}-password`}
+                    name="password"
+                    type="password"
+                    label="Password"
+                    placeholder="At least 8 characters"
+                    icon={Lock}
+                    autoComplete={isSignup ? "new-password" : "current-password"}
+                    value={password}
+                    onChange={(event) => onPasswordChange(event.target.value)}
+                    minLength={8}
+                    disabled={busy}
+                    required
+                    showPassword={showPassword}
+                    onTogglePassword={() =>
+                      setShowPassword((current) => !current)
+                    }
+                  />
+                ) : null}
+
+                {!isSignup && !isForgot ? (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setShowPassword(false);
+                        onAuthModeChange("forgot");
+                      }}
+                      className="inline-flex min-h-9 items-center rounded-[8px] px-1.5 text-xs font-semibold text-forest transition-colors hover:text-forest-deep focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:opacity-60"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+                ) : null}
 
                 <div className="relative mt-2">
                   <button
@@ -263,7 +289,7 @@ export function AuthScreen({
                   disabled={busy}
                   onClick={() => {
                     setShowPassword(false);
-                    onAuthModeChange(isSignup ? "login" : "signup");
+                    onAuthModeChange(isSignup || isForgot ? "login" : "signup");
                   }}
                   className={cn(
                     "group inline-flex min-h-11 items-center gap-0.5 rounded-[8px] px-1 font-heading text-sm font-bold text-forest transition-colors hover:text-forest-deep",

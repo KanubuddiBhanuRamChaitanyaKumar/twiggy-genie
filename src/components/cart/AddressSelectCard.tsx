@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { AlertTriangle, Check, MapPin } from "lucide-react";
 import { Badge, Button, Dialog, cn } from "@/components/ui";
+import { resolveSelectedAddress } from "@/lib/address-selection";
 import type { Address } from "@/types/checkout";
 
 export interface AddressSelectCardProps {
@@ -24,11 +25,8 @@ export function AddressSelectCard({
 }: AddressSelectCardProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const selectedAddress =
-    addresses.find((address) => address.id === selectedAddressId) ??
-    addresses.find((address) => address.is_default) ??
-    addresses[0] ??
-    null;
+  const selectedAddress = resolveSelectedAddress(addresses, selectedAddressId);
+  const hasStaleSelection = Boolean(selectedAddressId.trim() && !selectedAddress);
 
   return (
     <div className="space-y-3">
@@ -50,27 +48,46 @@ export function AddressSelectCard({
       </div>
 
       {!selectedAddress ? (
-        <div className="rounded-[14px] border border-warning-border bg-warning-bg p-4 md:rounded-[16px] md:p-5">
+        <div
+          className={cn(
+            "rounded-[14px] border p-4 md:rounded-[16px] md:p-5",
+            hasStaleSelection
+              ? "border-danger-border bg-danger-bg/60"
+              : "border-warning-border bg-warning-bg"
+          )}
+        >
           <div className="flex items-start gap-3">
-            <MapPin
-              className="mt-0.5 h-5 w-5 shrink-0 text-warning-fg"
-              aria-hidden="true"
-            />
+            {hasStaleSelection ? (
+              <AlertTriangle
+                className="mt-0.5 h-5 w-5 shrink-0 text-danger-fg"
+                aria-hidden="true"
+              />
+            ) : (
+              <MapPin
+                className="mt-0.5 h-5 w-5 shrink-0 text-warning-fg"
+                aria-hidden="true"
+              />
+            )}
             <div className="min-w-0 flex-1">
               <p className="font-heading text-sm font-bold text-charcoal md:text-base">
-                No delivery address selected
+                {hasStaleSelection
+                  ? "Selected delivery address is unavailable"
+                  : "No delivery address selected"}
               </p>
               <p className="mt-1 text-xs leading-relaxed text-secondary md:text-sm">
-                Add a saved delivery address in your Account before verifying
-                your order.
+                {hasStaleSelection
+                  ? "Please select a valid saved delivery address before verifying your order."
+                  : "Add or select a saved delivery address before verifying your order."}
               </p>
               <Button
                 variant="primary"
                 size="sm"
                 className="mt-3"
-                onClick={onManageAddresses}
+                onClick={() =>
+                  addresses.length > 0 ? setPickerOpen(true) : onManageAddresses()
+                }
               >
-                Add address
+                {addresses.length > 0 ? "Select address" : "Add address"}
               </Button>
             </div>
           </div>
@@ -98,8 +115,9 @@ export function AddressSelectCard({
                   <p className="font-heading text-sm font-bold text-charcoal md:text-base">
                     {selectedAddress.label || "Saved address"}
                   </p>
+                  <Badge tone="lime">Selected</Badge>
                   {selectedAddress.is_default ? (
-                    <Badge tone="lime">Default</Badge>
+                    <Badge tone="neutral">Default</Badge>
                   ) : null}
                 </div>
                 <p className="mt-0.5 text-xs leading-relaxed text-secondary md:mt-1 md:text-sm">
@@ -200,6 +218,7 @@ export function AddressSelectCard({
                     <span className="font-heading text-sm font-bold text-charcoal">
                       {address.label || "Saved address"}
                     </span>
+                    {isSelected ? <Badge tone="lime">Selected</Badge> : null}
                     {address.is_default ? (
                       <Badge tone="neutral">Default</Badge>
                     ) : null}

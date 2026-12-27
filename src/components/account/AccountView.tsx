@@ -509,8 +509,11 @@ export function AccountView({
                             <span className="font-heading text-sm font-bold text-charcoal">
                               {address.label || "Address"}
                             </span>
+                            {isSelected ? (
+                              <Badge tone="lime">Selected</Badge>
+                            ) : null}
                             {address.is_default ? (
-                              <Badge tone="success">DEFAULT</Badge>
+                              <Badge tone="neutral">Default</Badge>
                             ) : null}
                             {isSelected ? (
                               <Check

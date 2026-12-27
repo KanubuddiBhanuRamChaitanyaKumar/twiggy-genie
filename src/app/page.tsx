@@ -15,6 +15,12 @@ import {
 } from "@/components/layout";
 import { Toast } from "@/components/ui";
 import {
+  getNextSelectedAddressId,
+  readStoredSelectedAddressId,
+  resolveSelectedAddress,
+  writeStoredSelectedAddressId,
+} from "@/lib/address-selection";
+import {
   MAX_DISH_QUANTITY,
   enqueueCartMutation,
   getPendingDishIds,
@@ -228,6 +234,14 @@ export default function Home() {
 
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState("");
+  const selectedAddressIdRef = useRef("");
+  const currentUserIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    selectedAddressIdRef.current = selectedAddressId;
+  }, [selectedAddressId]);
+  useEffect(() => {
+    currentUserIdRef.current = user?.id ?? null;
+  }, [user]);
   const [accountInitialSection, setAccountInitialSection] = useState<
     "personal" | "preferences" | "addresses"
   >("preferences");
@@ -437,34 +451,44 @@ export default function Home() {
     []
   );
 
-  const loadAccountData = useCallback(async () => {
-    const [profileResult, addressResult] = await Promise.all([
-      api<{ profile: Profile | null }>("/api/profile"),
-      api<{ addresses: Address[] }>("/api/addresses"),
-    ]);
+  const loadAccountData = useCallback(
+    async (options?: { userId?: string; preferredAddressId?: string }) => {
+      const [profileResult, addressResult] = await Promise.all([
+        api<{ profile: Profile | null }>("/api/profile"),
+        api<{ addresses: Address[] }>("/api/addresses"),
+      ]);
 
-    const currentProfile = profileResult.profile;
+      const currentProfile = profileResult.profile;
 
-    if (currentProfile) {
-      setProfileFullName(currentProfile.full_name || "");
-      setProfileDiet(currentProfile.diet || "any");
-      setProfileAllergens(currentProfile.allergens || []);
-      setBudget(
-        currentProfile.default_budget == null
-          ? ""
-          : String(currentProfile.default_budget)
-      );
-      setProfileCity(currentProfile.preferred_city || "Bengaluru");
-    }
+      if (currentProfile) {
+        setProfileFullName(currentProfile.full_name || "");
+        setProfileDiet(currentProfile.diet || "any");
+        setProfileAllergens(currentProfile.allergens || []);
+        setBudget(
+          currentProfile.default_budget == null
+            ? ""
+            : String(currentProfile.default_budget)
+        );
+        setProfileCity(currentProfile.preferred_city || "Bengaluru");
+      }
 
-    const savedAddresses = addressResult.addresses || [];
-    setAddresses(savedAddresses);
+      const savedAddresses = addressResult.addresses || [];
+      setAddresses(savedAddresses);
 
-    const defaultAddress = savedAddresses.find((item) => item.is_default);
-    setSelectedAddressId(
-      defaultAddress?.id || savedAddresses[0]?.id || ""
-    );
-  }, []);
+      const effectiveUserId = options?.userId ?? currentUserIdRef.current;
+      const nextSelectedId = getNextSelectedAddressId({
+        addresses: savedAddresses,
+        preferredAddressId: options?.preferredAddressId,
+        currentSelectedAddressId: selectedAddressIdRef.current,
+        storedSelectedAddressId: readStoredSelectedAddressId(effectiveUserId),
+      });
+
+      selectedAddressIdRef.current = nextSelectedId;
+      setSelectedAddressId(nextSelectedId);
+      writeStoredSelectedAddressId(effectiveUserId, nextSelectedId);
+    },
+    []
+  );
 
   const refreshApp = useCallback(async () => {
     setLoading(true);
@@ -479,9 +503,10 @@ export default function Home() {
       }
 
       setUser(currentUser);
+      currentUserIdRef.current = currentUser.id;
 
       await Promise.all([
-        loadAccountData(),
+        loadAccountData({ userId: currentUser.id }),
         loadCart(),
         loadRestaurants(),
         loadOrders(),
@@ -540,9 +565,10 @@ export default function Home() {
         }
 
         setUser(currentUser);
+        currentUserIdRef.current = currentUser.id;
 
         await Promise.all([
-          loadAccountData(),
+          loadAccountData({ userId: currentUser.id }),
           loadCart(),
           loadRestaurants(),
           loadOrders(),
@@ -662,6 +688,9 @@ export default function Home() {
       setBudget("2000");
       setProfileCity("Bengaluru");
       setAddresses([]);
+      writeStoredSelectedAddressId(currentUserIdRef.current, "");
+      currentUserIdRef.current = null;
+      selectedAddressIdRef.current = "";
       setSelectedAddressId("");
       setPreview(null);
       setCartReviewOpen(false);
@@ -1060,7 +1089,7 @@ export default function Home() {
         }),
       });
 
-      await loadAccountData();
+      await loadAccountData({ userId: user?.id });
       setPreview(null);
       setConfirmOrderDialogOpen(false);
       setNotice("Your food preferences have been saved.");
@@ -1091,14 +1120,16 @@ export default function Home() {
         }),
       });
 
-      await loadAccountData();
-      setSelectedAddressId(result.address.id);
+      await loadAccountData({
+        userId: user?.id,
+        preferredAddressId: result.address.id,
+      });
       setPreview(null);
       setConfirmOrderDialogOpen(false);
       setShowAddressForm(false);
       setAddressLine("");
       setPostalCode("");
-      setNotice("Delivery address saved.");
+      setNotice("Delivery address saved and selected for checkout.");
     } catch (err) {
       setError(formatUserError(err, "Address save failed. Please try again."));
     } finally {
@@ -1113,7 +1144,11 @@ export default function Home() {
       await api(`/api/addresses?id=${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
-      await loadAccountData();
+      if (selectedAddressIdRef.current === id) {
+        selectedAddressIdRef.current = "";
+        writeStoredSelectedAddressId(user?.id, "");
+      }
+      await loadAccountData({ userId: user?.id });
       setPreview(null);
       setConfirmOrderDialogOpen(false);
       setNotice("Address removed.");
@@ -1131,9 +1166,16 @@ export default function Home() {
       return;
     }
 
-    if (!selectedAddressId) {
-      setError("Please add and select a delivery address first.");
-      setActiveTab("profile");
+    const matchedAddress = addresses.find(
+      (address) => address.id === selectedAddressId
+    );
+    if (!selectedAddressId || !matchedAddress) {
+      setError(
+        selectedAddressId
+          ? "The selected delivery address is no longer available. Please select a valid saved address."
+          : "Please add and select a delivery address first."
+      );
+      openAccountAddresses();
       return;
     }
 
@@ -1354,11 +1396,18 @@ export default function Home() {
     );
   });
 
-  const selectedAddress =
-    addresses.find((address) => address.id === selectedAddressId) ??
-    addresses.find((address) => address.is_default) ??
-    addresses[0] ??
-    null;
+  const selectedAddress = resolveSelectedAddress(addresses, selectedAddressId);
+
+  function selectDeliveryAddress(addressId: string) {
+    if (!addresses.some((address) => address.id === addressId)) {
+      return;
+    }
+    selectedAddressIdRef.current = addressId;
+    setSelectedAddressId(addressId);
+    writeStoredSelectedAddressId(user?.id, addressId);
+    setPreview(null);
+    setConfirmOrderDialogOpen(false);
+  }
 
   const cartRestaurantCity =
     cart?.restaurantCity ||
@@ -1580,9 +1629,7 @@ export default function Home() {
               void removeDish(dishId);
             }}
             onSelectAddress={(addressId) => {
-              setSelectedAddressId(addressId);
-              setPreview(null);
-              setConfirmOrderDialogOpen(false);
+              selectDeliveryAddress(addressId);
             }}
             onManageAddresses={() => {
               openAccountAddresses();
@@ -1653,9 +1700,7 @@ export default function Home() {
             onProfileCityChange={setProfileCity}
             onSaveProfile={saveProfile}
             onSelectAddress={(addressId) => {
-              setSelectedAddressId(addressId);
-              setPreview(null);
-              setConfirmOrderDialogOpen(false);
+              selectDeliveryAddress(addressId);
             }}
             onDeleteAddress={(id) => void deleteAddress(id)}
             onToggleAddressForm={setShowAddressForm}

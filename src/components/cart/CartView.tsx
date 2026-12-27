@@ -18,6 +18,7 @@ import {
   Skeleton,
 } from "@/components/ui";
 import { formatCurrency } from "@/lib/format";
+import { resolveSelectedAddress } from "@/lib/address-selection";
 import { getRestaurantImage, getRestaurantImageAlt } from "@/lib/restaurant-images";
 import type { Cart, CartItem } from "@/types/catalog";
 import type { Address, OrderPreview } from "@/types/checkout";
@@ -129,11 +130,7 @@ export function CartView({
   const [itemToRemove, setItemToRemove] = useState<CartItem | null>(null);
 
   const effectiveRestaurantCity = restaurantCity ?? cart?.restaurantCity ?? null;
-  const selectedAddress =
-    addresses.find((address) => address.id === selectedAddressId) ??
-    addresses.find((address) => address.is_default) ??
-    addresses[0] ??
-    null;
+  const selectedAddress = resolveSelectedAddress(addresses, selectedAddressId);
 
   // Step 2 (verified summary): only here is Place order rendered.
   if (preview) {

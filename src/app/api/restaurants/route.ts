@@ -50,7 +50,9 @@ export async function GET(request: Request) {
     // filtering by delivery ETA against the user's saved address.
     const userId =
       filters.maxEtaMinutes !== undefined ? (await requireUser()).id : undefined;
-    const result = await searchRestaurants(filters, userId ? { userId } : undefined);
+    const result = userId
+      ? await searchRestaurants(filters, { userId })
+      : await searchRestaurants(filters);
 
     return NextResponse.json({
       success: true,

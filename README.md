@@ -7,7 +7,7 @@ A diet-aware, allergen-conscious Indian food discovery and ordering platform bui
 - **GitHub Repository:** https://github.com/KanubuddiBhanuRamChaitanyaKumar/twiggy-genie
 - **MCP Endpoint:** https://twiggy-genie-six-gamma.vercel.app/mcp
 - **Eval Token Endpoint:** https://twiggy-genie-six-gamma.vercel.app/api/eval/token
-- **Latest Functional Release Commit:** `cbee04b6ea1a5b8b687b276a1765873b36d26a7b` (previous functional release `1e2b7115504acdf0f300cdc74e32801dd1ecf030`, CI `52080535596` `completed/success`; subsequent docs-only commits update documentation/evidence without altering application code)
+- **Release Track:** Latest `main` branch release (includes order lifecycle simulator, mobile UI, atomic checkout & `checked_out` fix, password recovery, saved address selection, performance RTT optimizations, internal Genie cart editing, strict ETA/budget guards, and prompt-injection hardening; prior milestone CI `52080535596` `completed/success` and `52095717905` `completed/success`)
 - **Docs:** [ARCHITECTURE.md](ARCHITECTURE.md) · [SUBMISSION.md](SUBMISSION.md) · [DEMO_SCRIPT.md](DEMO_SCRIPT.md) · [FINAL_SUBMISSION_CHECKLIST.md](FINAL_SUBMISSION_CHECKLIST.md)
 
 ## Problem Being Solved

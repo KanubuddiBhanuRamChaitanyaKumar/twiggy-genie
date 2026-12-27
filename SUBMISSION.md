@@ -1,6 +1,6 @@
 # Twiggy Genie — Hackathon Submission
 
-> **Latest functional release commit:** `cbee04b6ea1a5b8b687b276a1765873b36d26a7b` (prior `1e2b711`, CI `52080535596` `completed/success`)  
+> **Release Track:** Latest `main` branch release (prior milestone CI `52080535596` and `52095717905` `completed/success`)  
 > **Competition:** India AI Open Round 2 — AI Engineer Track
 
 ## 1. Project Title

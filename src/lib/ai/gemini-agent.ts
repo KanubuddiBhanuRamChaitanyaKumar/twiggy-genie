@@ -54,14 +54,17 @@ function parseAmountNumber(raw: string): number | null {
   return Number.isFinite(value) && value > 0 ? value : null;
 }
 
+const NON_MONETARY_UNIT_AFTER_RE =
+  /^\s*(?:min(?:ute)?s?|hr(?:s)?|hours?|sec(?:ond)?s?|days?|km|m\b|meters?|metres?|%|percent|stars?|kcal|cal(?:ories)?|grams?|gm|g\b|kg|ml|l\b|plates?|items?|pieces?|pcs?|dosas?|biryanis?|bowls?|servings?|people|persons?|pax)\b/i;
+
 /**
  * Extracts an explicit strict total-order budget (INR) from natural language.
- * Handles comma-separated and decimal values (`₹2,000`, `₹300.50`, `Rs. 500`,
- * `300 rupees`), explicit total phrasing, and combined official requests such
- * as "Order something spicy under ₹300 that arrives in 30 minutes".
+ * Handles currency-qualified amounts (`₹300`, `₹2,000`, `₹300.50`, `Rs. 500`,
+ * `300 rupees`), explicit total/delivery-inclusive phrasing, combined ETA +
+ * budget requests, and bare monetary dataset intents (`"A dessert under 150"`).
  *
- * Returns `null` for per-item caps ("each dish under ₹200") or unrelated
- * numbers (delivery minutes, quantities).
+ * Strictly rejects time durations (`"within 30 minutes"`, `"under 25 mins"`),
+ * quantities, ordinals, ratings, and per-item caps (`"each under ₹200"`).
  */
 export function parseStrictTotalBudget(text: string): number | null {
   if (!text) return null;
@@ -69,26 +72,77 @@ export function parseStrictTotalBudget(text: string): number | null {
     return null;
   }
 
-  const patterns: RegExp[] = [
-    // Explicit total/bill/order cap with optional currency symbol, commas, decimals
-    /\b(?:total|bill|overall|order)\b.{0,32}?\b(?:under|below|max(?:imum)?|within|at most|<=?|not more than|no more than)\s*(?:₹|rs\.?|inr)?\s*(\d{1,3}(?:,\d{3})+|\d{2,6})(?:\.(\d{1,2}))?(?:\s*(?:rs\.?|inr|rupees?))?\b/i,
-    // Amount explicitly qualified as total / incl. delivery / all in
-    /\b(?:under|below|within|max(?:imum)?|at most|<=?)\s*(?:₹|rs\.?|inr)?\s*(\d{1,3}(?:,\d{3})+|\d{2,6})(?:\.(\d{1,2}))?\s*(?:rs\.?|inr|rupees?)?\s*(?:total|overall|including delivery|incl\.?\s*delivery|with delivery|all in)\b/i,
-    // Currency-qualified ordering budget ("Order something spicy under ₹300 that arrives in 30 minutes")
-    /\b(?:under|below|within|max(?:imum)?|at most|<=?)\s*(?:₹|rs\.?|inr)\s*(\d{1,3}(?:,\d{3})+|\d{2,6})(?:\.(\d{1,2}))?\b/i,
-    // Word currency suffix ("under 300 rupees", "under 2,000 inr")
-    /\b(?:under|below|within|max(?:imum)?|at most|<=?)\s*(\d{1,3}(?:,\d{3})+|\d{2,6})(?:\.(\d{1,2}))?\s*(?:rs\.?|inr|rupees?)\b/i,
-  ];
+  const amountGroup = "(\\d{1,3}(?:,\\d{3})+|\\d{2,6})(?:\\.(\\d{1,2}))?";
 
-  for (const re of patterns) {
-    const match = text.match(re);
-    if (!match) continue;
-    const raw = match[2] ? `${match[1]}.${match[2]}` : match[1];
-    const parsed = parseAmountNumber(raw);
-    if (parsed !== null) return parsed;
-  }
+  const extractFirstNonUnitMatch = (
+    re: RegExp,
+    minBareValue = 0
+  ): number | null => {
+    const flags = re.flags.includes("g") ? re.flags : `${re.flags}g`;
+    const globalRe = new RegExp(re.source, flags);
+    let match: RegExpExecArray | null;
+    while ((match = globalRe.exec(text)) !== null) {
+      const after = text.slice(match.index + match[0].length);
+      if (NON_MONETARY_UNIT_AFTER_RE.test(after)) {
+        continue;
+      }
+      const raw = match[2] ? `${match[1]}.${match[2]}` : match[1];
+      const parsed = parseAmountNumber(raw);
+      if (parsed === null || parsed < minBareValue) {
+        continue;
+      }
+      return parsed;
+    }
+    return null;
+  };
 
-  return null;
+  // Priority 1: Currency-symbol-qualified caps (`under ₹300`, `within Rs. 2,000`, `under ₹300.50`).
+  const symbolAmount = extractFirstNonUnitMatch(
+    new RegExp(
+      `\\b(?:under|below|within|max(?:imum)?|at most|<=?|not more than|no more than)\\s*(?:₹|rs\\.?|inr)\\s*${amountGroup}\\b`,
+      "i"
+    )
+  );
+  if (symbolAmount !== null) return symbolAmount;
+
+  // Priority 2: Currency-word-suffix caps (`under 300 rupees`, `within 2,000 inr`).
+  const wordAmount = extractFirstNonUnitMatch(
+    new RegExp(
+      `\\b(?:under|below|within|max(?:imum)?|at most|<=?|not more than|no more than)\\s*${amountGroup}\\s*(?:rs\\.?|inr|rupees?)\\b`,
+      "i"
+    )
+  );
+  if (wordAmount !== null) return wordAmount;
+
+  // Priority 3: Explicit total / bill / overall / delivery-inclusive caps.
+  const explicitTotal = extractFirstNonUnitMatch(
+    new RegExp(
+      `\\b(?:total|bill|overall|order\\s+total)\\b.{0,24}?\\b(?:under|below|max(?:imum)?|at most|<=?|not more than|no more than)\\s*${amountGroup}\\b`,
+      "i"
+    )
+  );
+  if (explicitTotal !== null) return explicitTotal;
+
+  const qualifiedTotal = extractFirstNonUnitMatch(
+    new RegExp(
+      `\\b(?:under|below|max(?:imum)?|at most|<=?)\\s*${amountGroup}\\s*(?:total|overall|including delivery|incl\\.?\\s*delivery|with delivery|all in)\\b`,
+      "i"
+    )
+  );
+  if (qualifiedTotal !== null) return qualifiedTotal;
+
+  // Priority 4: Bare monetary caps (`"A vegetarian dinner without dairy under 350"`,
+  // `"A dessert under 150"`, `"order something spicy under 300 that arrives in 30 minutes"`).
+  // Deliberately excludes `within` so time phrases never masquerade as budgets,
+  // rejects any time/quantity/measurement unit immediately following, and requires >= 50.
+  const bareAmount = extractFirstNonUnitMatch(
+    new RegExp(
+      `\\b(?:under|below|max(?:imum)?|at most|<=?|not more than|no more than)\\s*${amountGroup}\\b`,
+      "i"
+    ),
+    50
+  );
+  return bareAmount;
 }
 
 /**

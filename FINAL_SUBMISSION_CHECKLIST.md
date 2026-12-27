@@ -3,7 +3,7 @@
 **Competition:** India AI Open Round 2 — AI Engineer Track  
 **Submission Deadline:** December 27, 2026, 11:59 PM IST  
 **Keep Live Through:** January 31, 2027  
-**Latest Functional Release Commit:** `cbee04b6ea1a5b8b687b276a1765873b36d26a7b` (prior `1e2b711`, CI `52080535596` `completed/success`)
+**Release Track:** Latest `main` branch release (prior milestone CI `52080535596` and `52095717905` `completed/success`)
 
 Items marked **[DONE]** are verified from repository code, migrations, Git history, CI, or recorded live probes. Items marked **[PARTIAL / CAVEAT]** carry an explicit honest limitation. Items marked **[MANUAL]** require your personal action before submitting.
 
@@ -33,7 +33,7 @@ Items marked **[DONE]** are verified from repository code, migrations, Git histo
 | Historical Concern | Current Status | Evidence / Note |
 | --- | --- | --- |
 | Incomplete base schema / RLS / grants / RPC migration docs | **Resolved with evidence** | **11** ordered migrations in `supabase/migrations/` & 14 live RPCs documented in `README.md` / `ARCHITECTURE.md`. *(Draft `'converted'` in baseline file superseded by `20261227010000` and aligned by `20261227020000`.)* |
-| Outdated README & ARCHITECTURE | **Resolved with evidence** | Synchronized to latest functional release (incl. `cbee04b` and differential defect fixes) and all security/UX/auth/perf changes. |
+| Outdated README & ARCHITECTURE | **Resolved with evidence** | Synchronized to latest `main` branch release (incl. differential defect & budget-parser hotfixes) and all security/UX/auth/perf changes. |
 | Missing or outdated submission kit | **Resolved with evidence** | `SUBMISSION.md`, `DEMO_SCRIPT.md`, and this checklist/walkthrough guide synchronized. |
 | Empty-cart MCP behavior | **Resolved with evidence** | `view_cart` in `src/lib/mcp/server.ts` returns empty cart on `ACTIVE_CART_NOT_FOUND` only (verified live on prod). |
 | Order lifecycle advancement & scheduler limitations | **Genuine remaining limitation** | Simulator advances on track/list/SSE via CAS + `advance_due_orders()` SQL RPC live; `pg_cron` not enabled on free-tier DB and `CRON_SECRET` unset. |

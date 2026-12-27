@@ -428,20 +428,45 @@ describe("score recovery fixes", () => {
     expect(inferOrdinalTarget("Remove the second item", "dishes", false)).toBe("dishes");
   });
 
-  it("parseStrictTotalBudget handles commas, decimals, official combined prompts, and excludes per-item/ETA numbers", () => {
+  it("parseStrictTotalBudget handles ETA-only rejections, combined prompts, commas, decimals, and all bare dataset intents", () => {
+    // ETA-only / non-monetary inputs MUST return null (hotfix regression guard).
+    expect(parseStrictTotalBudget("Order something within 30 minutes")).toBeNull();
+    expect(parseStrictTotalBudget("Order food under 25 mins")).toBeNull();
+    expect(parseStrictTotalBudget("Order 2 dosas within 45 minutes")).toBeNull();
+    expect(parseStrictTotalBudget("Order something within half an hour")).toBeNull();
+    expect(parseStrictTotalBudget("Order food under 90 minutes")).toBeNull();
+    expect(parseStrictTotalBudget("Show dishes each under ₹200")).toBeNull();
+    expect(parseStrictTotalBudget("Find food arriving in 30 minutes")).toBeNull();
+
+    // Valid monetary budgets (symbol, word, comma, decimal, combined ETA+budget, bare dataset intents).
     expect(parseStrictTotalBudget("Order under ₹300")).toBe(300);
     expect(parseStrictTotalBudget("Under ₹300 including delivery")).toBe(300);
     expect(
       parseStrictTotalBudget("Order something spicy under ₹300 that arrives in 30 minutes")
     ).toBe(300);
+    expect(parseStrictTotalBudget("Order food within 30 minutes under ₹300")).toBe(300);
     expect(parseStrictTotalBudget("Total under ₹2,000")).toBe(2000);
     expect(parseStrictTotalBudget("Total under ₹300.50")).toBe(300.5);
     expect(parseStrictTotalBudget("Keep my bill under 450 rupees")).toBe(450);
-    expect(parseStrictTotalBudget("Show dishes each under ₹200")).toBeNull();
-    expect(parseStrictTotalBudget("Find food arriving in 30 minutes")).toBeNull();
+
+    // Official dataset bare-number budget intents (all 10 rows share these 3 exact templates).
+    expect(
+      parseStrictTotalBudget(
+        "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian"
+      )
+    ).toBe(300);
+    expect(parseStrictTotalBudget("A vegetarian dinner without dairy under 350")).toBe(350);
+    expect(parseStrictTotalBudget("A dessert under 150")).toBe(150);
   });
 
-  it("persists and clears strict total budget and ETA limits across multi-turn conversations", () => {
+  it("persists and clears strict total budget and ETA limits across multi-turn conversations (ETA-only follow-up preserves budget)", () => {
+    expect(
+      resolveStrictTotalBudgetFromMessages([
+        { role: "user", text: "Order something spicy under ₹300" },
+        { role: "assistant", text: "Here are some spicy options under ₹300." },
+        { role: "user", text: "Order something within 30 minutes" },
+      ])
+    ).toBe(300);
     expect(
       resolveStrictTotalBudgetFromMessages([
         { role: "user", text: "Order something spicy under ₹300 that arrives in 30 minutes" },

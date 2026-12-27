@@ -510,10 +510,16 @@ function buildSystemInstruction(
         null);
     const formatted = context.addresses
       .slice(0, 10)
-      .map(
-        (addr) =>
-          `- id: ${sanitizePromptData(addr.id, 40)} (${sanitizePromptData(addr.label, 60) || "Saved address"}, ${sanitizePromptData(addr.city, 60)}${addr.isDefault ? ", default" : ""}${authoritativeSelected && addr.id === authoritativeSelected.id ? ", SELECTED — authoritative" : ""})`
-      )
+      .map((addr) => {
+        const isSelected = Boolean(authoritativeSelected && addr.id === authoritativeSelected.id);
+        const label = sanitizePromptData(addr.label, 60) || "Saved address";
+        const addrCity = sanitizePromptData(addr.city, 60);
+        // Never expose UUIDs of non-selected saved addresses to the model so it
+        // cannot accidentally override the user's authoritative selection.
+        return isSelected
+          ? `- ${label} (${addrCity}, id: ${sanitizePromptData(addr.id, 40)}${addr.isDefault ? ", default" : ""}, SELECTED — authoritative)`
+          : `- ${label} (${addrCity}${addr.isDefault ? ", default" : ""}, NOT selected — read-only)`;
+      })
       .join("\n");
     if (authoritativeSelected) {
       const selectedLabel =
@@ -2681,20 +2687,30 @@ export async function runGeminiAgent(params: {
           }
         }
 
-        // 2. Match checkout preview selection semantics: never silently substitute
-        //    a different address for a stale/invalid explicit ID, and block
-        //    preview_order when a known city mismatch makes it invalid.
+        // 2. Match checkout preview selection semantics: the user's authoritative
+        //    selectedAddressId ALWAYS takes precedence over any model-supplied
+        //    call.args.addressId (never let Gemini switch to a different saved
+        //    address). Genuine restaurant/address mismatches remain blocked.
+        let effectiveToolArgs: Record<string, unknown> = call.args;
         if (call.name === "preview_order") {
           const requestedAddressId =
             typeof call.args.addressId === "string"
               ? call.args.addressId.trim()
               : "";
+          const authoritativeSelectedId =
+            params.context?.selectedAddressId?.trim() ?? "";
           const explicitAddressId =
-            requestedAddressId || params.context?.selectedAddressId || "";
+            authoritativeSelectedId || requestedAddressId;
           const addressList = params.context?.addresses ?? [];
           const resolvedAddress = explicitAddressId
             ? (addressList.find((a) => a.id === explicitAddressId) ?? null)
             : (addressList.find((a) => a.isDefault) ?? addressList[0] ?? null);
+
+          if (authoritativeSelectedId) {
+            effectiveToolArgs = { addressId: authoritativeSelectedId };
+          } else if (resolvedAddress) {
+            effectiveToolArgs = { addressId: resolvedAddress.id };
+          }
 
           if (explicitAddressId && addressList.length > 0 && !resolvedAddress) {
             const summary =
@@ -2771,7 +2787,7 @@ export async function runGeminiAgent(params: {
         });
         const mcpResult = await mcpClient.callTool({
           name: call.name,
-          arguments: call.args,
+          arguments: effectiveToolArgs,
         });
 
         const rawText = getMcpResultText(mcpResult);

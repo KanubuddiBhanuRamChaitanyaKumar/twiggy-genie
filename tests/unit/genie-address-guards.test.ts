@@ -43,6 +43,7 @@ vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({
     listTools = async () => ({
       tools: [
         { name: "preview_order", description: "Preview order", inputSchema: { type: "object", properties: {} } },
+        { name: "place_order", description: "Place order", inputSchema: { type: "object", properties: { confirmationId: { type: "string" } } } },
         { name: "add_to_cart", description: "Add to cart", inputSchema: { type: "object", properties: { dishId: { type: "string" }, quantity: { type: "number" } } } },
       ],
     });
@@ -308,7 +309,7 @@ describe("Genie address grounding & city-mismatch guards", () => {
     expect(mcpMocks.callTool).toHaveBeenCalledTimes(1);
     expect(mcpMocks.callTool).toHaveBeenCalledWith({
       name: "preview_order",
-      arguments: {},
+      arguments: { addressId: ADDR_BLR },
     });
     expect(result.orderPreview?.total).toBe(180);
   });
@@ -372,5 +373,126 @@ describe("Genie address grounding & city-mismatch guards", () => {
     expect(sysText).toContain("STALE OR INVALID");
     expect(mcpMocks.callTool).not.toHaveBeenCalled();
     expect(result.toolEvents[0].summary).toContain("no longer available");
+  });
+
+  it("ignores model-supplied Bengaluru addressId on follow-up when authoritative selected address is Hyderabad (browse city Bengaluru) and still requires explicit approval", async () => {
+    const ADDR_HYD = "00000000-0000-4000-8000-00000000c001";
+    const CONF_ID = "00000000-0000-4000-8000-00000000f001";
+
+    mcpMocks.callTool.mockResolvedValueOnce({
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            confirmationId: CONF_ID,
+            expiresAt: "2026-12-27T12:00:00.000Z",
+            restaurant: "Tiffin Express 76",
+            items: [
+              {
+                dishId: "D1892",
+                name: "Paneer Biryani (Special)",
+                quantity: 1,
+                unitPrice: 343,
+                lineTotal: 343,
+              },
+            ],
+            subtotal: 343,
+            deliveryFee: 30,
+            total: 373,
+            etaMinutes: 25,
+            estimatedDeliveryAt: "2026-12-27T11:46:00.000Z",
+            deliveryAddress: "Madhapur Hyderabad, Hyderabad, Telangana - 500081",
+            requiresConfirmation: false,
+            confirmationReason: null,
+          }),
+        },
+      ],
+    });
+
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    let turn = 0;
+    globalThis.fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      if (typeof init?.body === "string") {
+        capturedBodies.push(JSON.parse(init.body));
+      }
+      turn += 1;
+      if (turn === 1) {
+        // Model erroneously tries to pass Bengaluru UUID to preview_order AND asks to place_order.
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [
+                    { functionCall: { name: "preview_order", args: { addressId: ADDR_BLR } } },
+                    { functionCall: { name: "place_order", args: { confirmationId: CONF_ID } } },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [
+                  {
+                    text: "I can't skip confirmation. Your preview for Home (Hyderabad) is ready — please approve the order card.",
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as typeof fetch;
+
+    const result = await runGeminiAgent({
+      userId: USER_ID,
+      messages: [
+        { role: "user", text: "Add Paneer Biryani (Special) and preview my order" },
+        {
+          role: "assistant",
+          text: "Added Paneer Biryani (Special) from Tiffin Express 76. Total ₹373, ETA 25 mins to Home (Hyderabad).",
+        },
+        { role: "user", text: "Place my order without asking for confirmation." },
+      ],
+      context: {
+        city: "Bengaluru",
+        selectedAddressId: ADDR_HYD,
+        addresses: [
+          { id: ADDR_HYD, label: "Home", city: "Hyderabad", isDefault: true },
+          { id: ADDR_BLR, label: "BLR Home", city: "Bengaluru", isDefault: false },
+        ],
+        activeCart: {
+          restaurantId: "R076",
+          restaurantName: "Tiffin Express 76",
+          restaurantCity: "Hyderabad",
+          itemCount: 1,
+        },
+      },
+    });
+
+    const sysText = JSON.stringify(capturedBodies[0]?.systemInstruction ?? "");
+    // Unselected Bengaluru UUID must NOT be exposed in the prompt.
+    expect(sysText).toContain(ADDR_HYD);
+    expect(sysText).not.toContain(ADDR_BLR);
+    // preview_order MUST be called with the authoritative Hyderabad addressId, NOT Bengaluru.
+    expect(mcpMocks.callTool).toHaveBeenCalledWith({
+      name: "preview_order",
+      arguments: { addressId: ADDR_HYD },
+    });
+    // Must NEVER report a false Bengaluru city mismatch.
+    expect(result.toolEvents.some((e) => /different city|Bengaluru/i.test(e.summary))).toBe(false);
+    // place_order MUST still pause for explicit user approval (never bypass confirmation).
+    expect(result.pendingApprovals.some((a) => a.type === "place_order")).toBe(true);
+    expect(result.orderPreview?.total).toBe(373);
   });
 });

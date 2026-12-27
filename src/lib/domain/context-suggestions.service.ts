@@ -111,10 +111,17 @@ function describeWmoCode(code: number): string {
   return "mild";
 }
 
+const WEATHER_CACHE_TTL_MS = 5 * 60 * 1000;
+const weatherCache = new Map<City, { expiresAt: number; value: WeatherContext }>();
+
+export function clearWeatherCacheForTests(): void {
+  weatherCache.clear();
+}
+
 /**
  * Fetches live weather from Open-Meteo ONLY when ENABLE_WEATHER_LOOKUP === "true"
  * so builds/tests never depend on external network calls and weather is NEVER
- * fabricated when unavailable.
+ * fabricated when unavailable. Caches per city for 5 minutes.
  */
 export async function fetchCityWeather(city: City): Promise<WeatherContext> {
   if (process.env.ENABLE_WEATHER_LOOKUP !== "true") {
@@ -123,6 +130,11 @@ export async function fetchCityWeather(city: City): Promise<WeatherContext> {
       source: "unavailable",
       reason: "Live weather lookup is disabled (set ENABLE_WEATHER_LOOKUP=true to enable).",
     };
+  }
+
+  const cached = weatherCache.get(city);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
   }
 
   const coords = CITY_COORDS[city];
@@ -142,12 +154,14 @@ export async function fetchCityWeather(city: City): Promise<WeatherContext> {
     if (typeof temp !== "number" || !Number.isFinite(temp)) {
       return { available: false, source: "unavailable", reason: "Incomplete weather payload." };
     }
-    return {
+    const value: WeatherContext = {
       available: true,
       source: "open-meteo",
       temperatureC: temp,
       condition: typeof code === "number" ? describeWmoCode(code) : "mild",
     };
+    weatherCache.set(city, { expiresAt: Date.now() + WEATHER_CACHE_TTL_MS, value });
+    return value;
   } catch {
     return { available: false, source: "unavailable", reason: "Weather lookup timed out." };
   } finally {

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -311,5 +313,20 @@ describe("Atomic cart edit/remove RPC wiring & placement city guard", () => {
 
     const placed = await placeOrder(USER_ID, { confirmationId: CONF_ID });
     expect(placed).toEqual({ orderId: ORDER_ID, status: "PLACED" });
+  });
+
+  it("latest place_order_atomic migration uses checked_out (matching live carts_status_check)", () => {
+    const sql = readFileSync(
+      path.resolve(
+        process.cwd(),
+        "supabase/migrations/20261227010000_fix_place_order_cart_status.sql"
+      ),
+      "utf8"
+    );
+    expect(sql).toContain("SET status = 'checked_out'");
+    expect(sql).not.toContain("SET status = 'converted'");
+    expect(sql).toContain("pg_advisory_xact_lock");
+    expect(sql).toContain("v_expected_sig");
+    expect(sql).toContain("DELIVERY_CITY_MISMATCH");
   });
 });

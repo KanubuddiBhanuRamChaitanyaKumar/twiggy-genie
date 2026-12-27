@@ -45,6 +45,7 @@ export type GenieAddressHint = {
 export type GenieActiveCartHint = {
   restaurantId: string;
   restaurantName: string;
+  restaurantCity?: string;
   itemCount: number;
 };
 

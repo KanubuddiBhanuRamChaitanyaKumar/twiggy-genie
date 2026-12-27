@@ -228,6 +228,10 @@ export default function Home() {
 
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState("");
+  const [accountInitialSection, setAccountInitialSection] = useState<
+    "personal" | "preferences" | "addresses"
+  >("preferences");
+  const [accountFocusToken, setAccountFocusToken] = useState(0);
   const [showAddressForm, setShowAddressForm] = useState(false);
   const [addressLine, setAddressLine] = useState("");
   const [addressLabel, setAddressLabel] = useState("Home");
@@ -1351,6 +1355,16 @@ export default function Home() {
     if (tab !== "orders") {
       setOrdersFocusDetailsToken(0);
     }
+    if (tab !== "profile") {
+      setAccountInitialSection("preferences");
+    }
+  }
+
+  function openAccountAddresses() {
+    setSelectedRestaurant(null);
+    setAccountInitialSection("addresses");
+    setAccountFocusToken((n) => n + 1);
+    setActiveTab("profile");
   }
 
   if (loading) {
@@ -1541,7 +1555,7 @@ export default function Home() {
               setConfirmOrderDialogOpen(false);
             }}
             onManageAddresses={() => {
-              handleNavigate("profile");
+              openAccountAddresses();
             }}
             onOpenReview={() => {
               if (cityMismatch) {
@@ -1581,6 +1595,8 @@ export default function Home() {
 
         {activeTab === "profile" && (
           <AccountView
+            key={accountFocusToken}
+            initialSection={accountInitialSection}
             userEmail={user.email}
             fullName={profileFullName}
             profileDiet={profileDiet}
@@ -1729,6 +1745,7 @@ export default function Home() {
             ? {
                 restaurantId: cart.restaurantId,
                 restaurantName: cart.restaurantName,
+                restaurantCity: cartRestaurantCity || undefined,
                 itemCount: cart.itemCount,
               }
             : undefined
@@ -1744,6 +1761,7 @@ export default function Home() {
         onOpenCheckout={() => {
           setActiveTab("cart");
         }}
+        onManageAddresses={openAccountAddresses}
         onTrackOrder={async (orderId) => {
           setActiveOrder({ orderId, status: "PLACED" });
           setOrdersFocusDetailsToken((n) => n + 1);

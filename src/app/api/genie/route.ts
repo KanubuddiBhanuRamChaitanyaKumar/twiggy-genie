@@ -44,6 +44,7 @@ const genieRequestSchema = z.object({
         .object({
           restaurantId: z.string().trim().min(1).max(20),
           restaurantName: z.string().trim().min(1).max(120),
+          restaurantCity: z.string().trim().min(1).max(60).optional(),
           itemCount: z.number().int().positive().max(500),
         })
         .optional(),

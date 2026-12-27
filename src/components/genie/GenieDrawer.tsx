@@ -119,6 +119,7 @@ export interface GenieDrawerProps {
   onCartChanged: () => Promise<void> | void;
   onOrderPreviewReady: (preview: OrderPreview) => void;
   onOpenCheckout: () => void;
+  onManageAddresses?: () => void;
   onTrackOrder: (orderId: string) => Promise<void> | void;
   onOrderCancelled: (orderId: string) => Promise<void> | void;
 }
@@ -264,6 +265,7 @@ export function GenieDrawer({
   onCartChanged,
   onOrderPreviewReady,
   onOpenCheckout,
+  onManageAddresses,
   onTrackOrder,
   onOrderCancelled,
 }: GenieDrawerProps) {
@@ -1494,6 +1496,26 @@ export function GenieDrawer({
                           </div>
                         );
                       })()}
+
+                    {onManageAddresses &&
+                      (entry.toolEvents?.some((event) =>
+                        /saved delivery addresses|delivery_city_mismatch/i.test(
+                          event.summary
+                        )
+                      ) ||
+                        /saved delivery addresses/i.test(entry.text)) && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="self-start"
+                          onClick={() => {
+                            closeDrawer();
+                            onManageAddresses();
+                          }}
+                        >
+                          Open Account → Saved delivery addresses
+                        </Button>
+                      )}
 
                     {/* Inline Order Preview card — routes into existing human-approval flow */}
                     {entry.orderPreview && (

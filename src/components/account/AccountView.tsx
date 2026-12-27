@@ -54,6 +54,7 @@ export interface AccountViewProps {
   longitude: string;
   ordersCount: number;
   busy: boolean;
+  initialSection?: "personal" | "preferences" | "addresses";
   onProfileDietChange: (value: string) => void;
   onToggleAllergen: (allergen: string) => void;
   onBudgetChange: (value: string) => void;
@@ -106,6 +107,7 @@ export function AccountView({
   longitude,
   ordersCount,
   busy,
+  initialSection = "preferences",
   onProfileDietChange,
   onToggleAllergen,
   onBudgetChange,
@@ -125,7 +127,7 @@ export function AccountView({
   onOpenOrders,
   onLogout,
 }: AccountViewProps) {
-  const [openSection, setOpenSection] = useState<SectionKey>("preferences");
+  const [openSection, setOpenSection] = useState<SectionKey>(initialSection);
 
   const displayName = fullName?.trim() || "";
   const initials = getInitials(displayName, userEmail);

@@ -1,6 +1,6 @@
 # Twiggy Genie — Hackathon Submission
 
-> **Latest functional release commit:** `1e2b7115504acdf0f300cdc74e32801dd1ecf030` (GitHub Actions run `52080535596` — `completed/success`)  
+> **Latest functional release commit:** `cbee04b6ea1a5b8b687b276a1765873b36d26a7b` (prior `1e2b711`, CI `52080535596` `completed/success`)  
 > **Competition:** India AI Open Round 2 — AI Engineer Track
 
 ## 1. Project Title
@@ -59,6 +59,8 @@ The Next.js App Router serves both the responsive React UI and backend API route
 Unlike wrapper chatbots that rely on system-prompt wording alone, Twiggy Genie enforces safety **deterministically at four layers**: MCP query filtering, pre-LLM compaction, TypeScript domain services, and atomic PostgreSQL RPCs with `SECURITY DEFINER` + advisory locks. External AI agents and the built-in web UI share the exact same authenticated 8-tool MCP contract.
 
 ## 13. Current Limitations & Honest Scope
+- **External MCP checkout interoperability:** `place_order` requires out-of-band approval via authenticated `POST /api/orders/approve`; whether the organizer's automated harness executes that separate REST approval step is undocumented/unresolved. Security checks are intentionally preserved.
+- **Group ordering:** Backend API routes (`src/app/api/group-orders/*`) exist, but a shareable participant ordering page and full checkout integration are incomplete.
 - **Simulated commerce only:** No real payment gateway or restaurant dispatch (flat `₹30` delivery fee, `₹0` tax). A live synthetic production order was placed and replay-rejected on `8bfcac5` (`f1d76dc1-3464-44f3-9508-17b5544b62d1`, cleaned up afterward).
 - **Live Gemini evaluations (simulated backend state, `gemini-3.5-flash-lite`):** Separate runs — historical baseline `23/40` (`23/27` completed, `13` rate-limited, `4` phrasing misses); post-fix targeted reruns `3/4` (previously failed), `12/13` (previously rate-limited), and `2/2` (`dataset-33`, `dataset-40` after `get_menu` pre-filter refusal instruction). All runs recorded `0` constraint violations and `0` unauthorized actions. No single fresh 40-intent post-fix run was executed to conserve quota.
 - **Approval trust boundary:** Dual-auth approval (`cookie` or `Bearer JWT`) proves authenticated consent bound to Supabase identity and server state — not cryptographic proof of physical human presence (no WebAuthn/OTP/CAPTCHA).

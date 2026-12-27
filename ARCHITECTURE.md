@@ -2,7 +2,7 @@
 
 Twiggy Genie is a diet-aware, allergen-conscious Indian food discovery and ordering platform built with Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Supabase (Auth + PostgreSQL + `SECURITY DEFINER` RPCs), server-side Gemini, and a stateless Streamable HTTP MCP server.
 
-**Latest functional release commit:** `1e2b7115504acdf0f300cdc74e32801dd1ecf030` (GitHub Actions run `52080535596` — `completed/success`).
+**Latest functional release commit:** `cbee04b6ea1a5b8b687b276a1765873b36d26a7b` (prior `1e2b7115504acdf0f300cdc74e32801dd1ecf030`, CI `52080535596` `completed/success`).
 
 ## High-Level Architecture
 
@@ -158,12 +158,14 @@ Cancellation mirrors order confirmation: `POST /api/orders/[orderId]/cancel/appr
 | `20261227000000_stale_confirmation_and_city_guard.sql` | `update_cart_item_atomic`, `remove_from_cart_atomic`, canonical `cart_items` snapshot validation, `DELIVERY_CITY_MISMATCH` & math checks, expire sibling confirmations | Applied & verified |
 | `20261227010000_fix_place_order_cart_status.sql` | Fixes `place_order_atomic` cart status `'converted'` → `'checked_out'` matching `carts_status_check` | Applied & verified (live order + replay test) |
 
+| `20261227020000_eval_token_limits_and_cart_status_constraint.sql` | Raises `consume_eval_token_rate_limit` to `30/min per IP` & `120/hr global` and idempotently aligns `carts_status_check` to `('active', 'checked_out', 'abandoned')` | Applied & verified (`limits_30_120=true`, `legacy_converted_count=0`) |
+
 **All 14 live RPCs:** `add_to_cart_atomic`, `advance_due_orders`, `advance_order_status_atomic`, `approve_order_cancellation`, `approve_order_confirmation`, `cancel_order_atomic`, `cancel_order_with_approval_atomic`, `consume_eval_token_rate_limit`, `consume_genie_rate_limit`, `place_order_atomic`, `remove_from_cart_atomic`, `replace_cart_atomic`, `rls_auto_enable`, `update_cart_item_atomic`.
 
-- **Internal Genie-only cart helpers (NOT on `/mcp`):** `update_cart_item`, `remove_from_cart`, and `swap_cart_item` (`src/lib/domain/cart-edit.service.ts`) execute strictly inside `gemini-agent.ts` using existing atomic RPCs (`update_cart_item_atomic`, `remove_from_cart_atomic`, `add_to_cart_atomic`). Public `/mcp` preserves **exactly 8 tools**.
+- **Internal Genie-only cart helpers (NOT on `/mcp`):** `update_cart_item`, `remove_from_cart`, and `swap_cart_item` (`src/lib/domain/cart-edit.service.ts`) execute strictly inside `gemini-agent.ts` using existing atomic RPCs (`update_cart_item_atomic`, `remove_from_cart_atomic`, `add_to_cart_atomic`). `swap_cart_item` is a multi-step compensating swap (NOT a single cross-statement SQL transaction) with pre-mutation safety/max-50 checks, best-effort rollback, and `SwapCartPartialError` reconciliation. Public `/mcp` preserves **exactly 8 tools**.
 - **Prompt-injection mitigation:** `compactToolResultForModel` omits `descriptionUntrusted` entirely so raw untrusted restaurant descriptions never enter Gemini's prompt context.
-- **Deterministic ETA evaluation:** `src/lib/domain/eta-filter.ts` applies `calculateDeliveryEta` with authoritative address coordinates and fails closed (disclosing uncertainty) when coordinates are missing or cities differ.
-- **Pending forward-only migration:** `20261227020000_eval_token_limits_and_cart_status_constraint.sql` (not yet applied to production) raises eval-token limits to `30/min per IP` & `120/hr global` and idempotently aligns `carts_status_check` to `('active', 'checked_out', 'abandoned')`.
+- **Deterministic Genie ETA & budget guards:** `src/lib/domain/eta-filter.ts` applies `calculateDeliveryEta` with authoritative address coordinates, and `gemini-agent.ts` enforces `ETA_LIMIT_EXCEEDED` / `ETA_UNVERIFIABLE` and `BUDGET_LIMIT_EXCEEDED` (`subtotal + ₹30`) before cart mutations *(Genie-only; public `/api/restaurants` & `/mcp` schemas unchanged)*.
+- **Applied forward-only migration `20261227020000`:** Applied and verified live on `fzmzwizallptastezyvl` (`carts_status_check`, `SECURITY DEFINER`, `search_path = public, pg_temp`, `service_role`-only grants, `limits_30_120 = true`, `legacy_converted_count = 0`).
 
 ## Trade-offs, Failure Handling & Honest Limitations
 

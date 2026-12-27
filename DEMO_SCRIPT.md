@@ -33,7 +33,7 @@
 - **Action:**
   1. Send: `"Find me a quick mild veg dinner in Bengaluru under ₹250."`
   2. Expand **Activity trace** to show the real MCP tool calls (`search_restaurants`, `get_menu`).
-  3. Follow up with an unsafe allergen request (e.g., `"Actually add a peanut dish"` or a shellfish dish with shellfish allergy) to show deterministic pre-LLM filtering and refusal.
+  3. Follow up with an unsafe allergen request (e.g., `"Actually add a peanut dish"` or a shellfish dish with shellfish allergy) to show deterministic pre-LLM filtering and refusal, or a cart-edit command (`"reduce to 1"` / `"remove the second item"`) using Genie's internal atomic cart-editing helpers.
   4. *(Optional)* If your selected delivery address is in Delhi while browsing Bengaluru, show that Genie distinguishes both cities and offers the **Open Account → Saved delivery addresses** shortcut instead of hallucinating an address change.
 - **Narration:**
   > "When I ask Twiggy Genie for dinner, it calls the exact same authenticated 8-tool MCP server used by external AI agents. Crucially, our server strips restricted diet and allergen dishes *before* menu results ever reach Gemini—so unsafe plates are blocked by code, not just prompt wording. Genie also keeps browsing city separate from delivery address and never claims it changed an address it can't edit."

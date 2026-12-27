@@ -3,7 +3,7 @@
 **Competition:** India AI Open Round 2 — AI Engineer Track  
 **Submission Deadline:** December 27, 2026, 11:59 PM IST  
 **Keep Live Through:** January 31, 2027  
-**Latest Functional Release Commit:** `1e2b7115504acdf0f300cdc74e32801dd1ecf030` (CI run `52080535596` — `completed/success`)
+**Latest Functional Release Commit:** `cbee04b6ea1a5b8b687b276a1765873b36d26a7b` (prior `1e2b711`, CI `52080535596` `completed/success`)
 
 Items marked **[DONE]** are verified from repository code, migrations, Git history, CI, or recorded live probes. Items marked **[PARTIAL / CAVEAT]** carry an explicit honest limitation. Items marked **[MANUAL]** require your personal action before submitting.
 
@@ -16,7 +16,9 @@ Items marked **[DONE]** are verified from repository code, migrations, Git histo
 - **[DONE]** **Eval Token Endpoint:** `https://twiggy-genie-six-gamma.vercel.app/api/eval/token` (flat & nested profile, rate-limited)
 - **[DONE]** **Reviewer Access:** Public self-signup (`POST /api/auth/signup`) + automated synthetic identity provisioning (`POST /api/eval/token`); zero personal credentials exposed.
 - **[DONE]** **Clean Documentation & Secret Hygiene:** No `.env`, API keys, service-role keys, JWTs, SMTP passwords, or PII committed.
-- **[PARTIAL / CAVEAT]** **Vercel Dashboard SHA Badge:** Expired browser session prevented direct inspection of Deployment ID / commit-SHA badge in the Vercel UI. Earlier live HTTP probes confirmed `b44ca50` Origin protection (`403`) and `05e6583` recovery routes (`200` / `401`). Verify the active Production deployment badge manually in Vercel.
+- **[PARTIAL / CAVEAT]** **External MCP Checkout Interoperability:** `place_order` requires out-of-band authenticated `POST /api/orders/approve`. Whether the organizer's evaluator executes that REST call is undocumented/unresolved; security checks are preserved and never weakened.
+- **[DONE]** **Live Migration `20261227020000` & Smoke (`cbee04b`):** Applied & verified on `fzmzwizallptastezyvl` (`carts_status_check` `'active'|'checked_out'|'abandoned'`, `limits_30_120=true`, `service_role`-only, `legacy_converted_count=0`). Live synthetic MCP smoke passed (`eval/token 200`, `initialize 200`, exact `8` tools, `search_restaurants 200`, `get_menu 200`, empty `view_cart 200`, `add_to_cart 200`, cleanup `200`).
+- **[PARTIAL / CAVEAT]** **Vercel Dashboard SHA Badge:** Browser session not signed in (`vercel.com/login`); Deployment ID / commit-SHA badge in the Vercel UI was not directly inspected. Verify manually before submitting.
 
 ## 2. Synchronized Documentation & Packaging
 - **[DONE]** `README.md` — aligned with `1e2b711`, exact 8 MCP tool schemas, 10 migrations / 14 RPCs, security/address/recovery/performance updates, separate Gemini eval tables, honest limitations.

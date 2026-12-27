@@ -3,7 +3,7 @@
 **Competition:** India AI Open Round 2 — AI Engineer Track  
 **Submission Deadline:** December 27, 2026, 11:59 PM IST  
 **Keep Live Through:** January 31, 2027  
-**Release Track:** Latest `main` branch release (prior milestone CI `52080535596` and `52095717905` `completed/success`)
+**Release Track:** Final functional commit `2c5e221a2986596f69e75b0e8b7ced02b0aea86e` (GitHub Actions CI `52127613639` — `completed/success`)
 
 Items marked **[DONE]** are verified from repository code, migrations, Git history, CI, or recorded live probes. Items marked **[PARTIAL / CAVEAT]** carry an explicit honest limitation. Items marked **[MANUAL]** require your personal action before submitting.
 
@@ -38,7 +38,9 @@ Items marked **[DONE]** are verified from repository code, migrations, Git histo
 | Empty-cart MCP behavior | **Resolved with evidence** | `view_cart` in `src/lib/mcp/server.ts` returns empty cart on `ACTIVE_CART_NOT_FOUND` only (verified live on prod). |
 | Order lifecycle advancement & scheduler limitations | **Genuine remaining limitation** | Simulator advances on track/list/SSE via CAS + `advance_due_orders()` SQL RPC live; `pg_cron` not enabled on free-tier DB and `CRON_SECRET` unset. |
 | Evaluation-token rate limits | **Resolved with evidence** | Persistent `eval_token_rate_limits` (**30/min per IP hash, 120/hr globally**) via `consume_eval_token_rate_limit` (`20261227020000`, verified live on `fzmzwizallptastezyvl`). |
-| Historical Gemini eval failures & rate limits | **Partially resolved** | Historical `23/40` (`13` rate-limited, `4` phrasing misses); targeted post-fix reruns `3/4`, `12/13`, and `2/2` (`d33`/`d40`), all `0` violations / `0` unauthorized. Fresh single `40/40` run deferred to conserve quota. |
+| Historical Gemini eval failures & rate limits | **Partially resolved** | Historical `23/40` (`13` RL); reruns `3/4`, `12/13`, `2/2`; partial unified run `genie-live-eval-final-a470f17.json` (`40` req / `8` att / `7` comp / `5` pass / `2` fail / `1` RL / `32` skip / `0` unauth); post-fix `genie-live-eval-postfix-d01-d05.json` (`dataset-01` pass, `dataset-05` `0` veg Paneer Biryani in Pune). Not combined into a fresh `40/40`. |
+| Group ordering participant flow | **Implemented; manual two-user flow confirmed** | Visible `Start group order` buttons in Menu/Cart (`2c5e221`), restaurant preselection, `/group/[groupId]?code=...` participant page, owner-only submission, `5/5` isolation tests. No automated live E2E or history view. |
+| Live Open-Meteo weather lookup | **Enabled & endpoint-verified** | Enabled in production (`ENABLE_WEATHER_LOOKUP=true`, 5m cache); Bengaluru endpoint verified `weather.available=true`; weather-specific recommendation behavior not independently tested. |
 | External MCP approval trust boundaries | **Genuine remaining limitation** | Dual-auth (`cookie` or `Bearer JWT`) proves authenticated consent, not cryptographic physical human presence (explicitly documented). |
 | Stale approval after cart modifications | **Resolved with evidence** | `20261227000000` adds `update_cart_item_atomic` / `remove_from_cart_atomic`, canonical snapshot validation, shared advisory lock, sibling expiry; fail-closed TS services. |
 | Checkout concurrency & duplicate-order risks | **Resolved with evidence** *(live Postgres race suite absent)* | Advisory locks + single-use `consumed_at` + live prod checkout & `CONFIRMATION_ALREADY_USED` replay rejection verified on `8bfcac5`. No local Postgres instance for multi-session race suite. |

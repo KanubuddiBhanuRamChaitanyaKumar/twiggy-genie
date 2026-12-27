@@ -2,7 +2,7 @@
 
 Twiggy Genie is a diet-aware, allergen-conscious Indian food discovery and ordering platform built with Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Supabase (Auth + PostgreSQL + `SECURITY DEFINER` RPCs), server-side Gemini, and a stateless Streamable HTTP MCP server.
 
-**Latest functional release commit:** `cbee04b6ea1a5b8b687b276a1765873b36d26a7b` (prior `1e2b7115504acdf0f300cdc74e32801dd1ecf030`, CI `52080535596` `completed/success`).
+**Final functional release commit:** `2c5e221a2986596f69e75b0e8b7ced02b0aea86e` (GitHub Actions CI `52127613639` — `completed/success`).
 
 ## High-Level Architecture
 
@@ -48,7 +48,7 @@ flowchart LR
 ## Component Responsibilities
 
 1. **Web Client (`src/app/`, `src/components/`)**
-   - Single-shell authenticated workspace across Discover (`DiscoverView`), Menu (`MenuView`), Cart & Two-Step Checkout (`CartView`, `AddressSelectCard`, `CheckoutPreviewView`, `MobileCartSheet`), Orders (`OrdersView`, `ActiveOrderHero`, `OrderSummaryCards`, `DeliveryTracker`), Account (`AccountView`), and `GenieDrawer`.
+   - Single-shell authenticated workspace across Discover (`DiscoverView`), Menu (`MenuView`), Cart & Two-Step Checkout (`CartView`, `AddressSelectCard`, `CheckoutPreviewView`, `MobileCartSheet`), Orders (`OrdersView`, `ActiveOrderHero`, `OrderSummaryCards`, `DeliveryTracker`), Account (`AccountView`), `GenieDrawer`, and the responsive participant shared-link page (`src/app/group/[groupId]/page.tsx`, `GroupOrderPageClient`). Visible **`Start group order`** buttons on Menu and Cart open `GenieDrawer` with the active restaurant pre-selected (`GenieDrawerHandle`).
    - **Per-user saved address selection (`src/lib/address-selection.ts`):** Persists explicit selection in `localStorage` (`twiggy-genie:selected-address:${userId}`), separates **Selected** vs **Default**, validates ownership against fetched addresses, clears on logout, never silently falls back on stale explicit IDs, and immediately invalidates preview/confirmation when switched.
    - **Explicit two-step checkout:** `Cart → Review & verify order → Verify order → Ready to place order → Place order`. `Place order` is never rendered before verification succeeds and is hidden on expiry, error, or address change.
    - **Orders & safe reorder:** Active orders first, then past orders; compact cards with secondary copyable order IDs; Delivered/Cancelled states never show pending ETA; opening details auto-loads tracking with an in-flight guard (`trackingInFlightOrderIdRef`).
@@ -60,8 +60,8 @@ flowchart LR
    - Cookie-authenticated routes for `/api/auth/*`, `/api/profile`, `/api/profile/memory`, `/api/addresses`, `/api/cart`, `/api/cart/replace`, `/api/orders`, `/api/orders/preview`, `/api/orders/place`, `/api/orders/[orderId]/track`, `/api/orders/[orderId]/stream`, `/api/orders/[orderId]/cancel`, `/api/group-orders/*`, and `/api/genie`.
    - Dual-auth (cookie session **or** `Authorization: Bearer <token>`) approval endpoints: `POST /api/orders/approve` and `POST /api/orders/[orderId]/cancel/approve` (`requireUserFromRequest`).
    - Password-recovery endpoints: `POST /api/auth/forgot-password` (generic anti-enumeration response, trusted redirect URL via `NEXT_PUBLIC_SITE_URL` or verified request origin), `/auth/callback` (PKCE `exchangeCodeForSession`), and `GET/POST /api/auth/reset-password` (verifies fresh signed `amr` `recovery` claim bound to `user.id`).
-   - Public catalog endpoints: `/api/restaurants`, `/api/restaurants/[restaurantId]/menu`, `/api/suggestions/context`.
-   - Rate-limited evaluation provisioning: `POST /api/eval/token` (flat or `{ profile }`, seeds synthetic default address, 10/min per IP hash & 60/hr global).
+   - Public catalog endpoints: `/api/restaurants` (supports optional `maxEtaMinutes` + `addressId` using fastest eligible dish), `/api/restaurants/[restaurantId]/menu`, `/api/suggestions/context` (IST time-of-day + Open-Meteo 5-minute per-city cache; enabled in production via `ENABLE_WEATHER_LOOKUP=true`, Bengaluru verified `weather.available=true`).
+   - Rate-limited evaluation provisioning: `POST /api/eval/token` (flat or `{ profile }`, **optional/nullable `budget`**, seeds synthetic default address, `30/min` per IP hash & `120/hr` global via `20261227020000`).
    - `CRON_SECRET`-authenticated internal sweep: `GET/POST /api/internal/advance-orders` (fails closed with `503` if unset/weak, `401` if invalid).
 
 3. **MCP Server & Transport (`src/lib/mcp/server.ts`, `src/app/mcp/route.ts`)**
@@ -164,7 +164,7 @@ Cancellation mirrors order confirmation: `POST /api/orders/[orderId]/cancel/appr
 
 - **Internal Genie-only cart helpers (NOT on `/mcp`):** `update_cart_item`, `remove_from_cart`, and `swap_cart_item` (`src/lib/domain/cart-edit.service.ts`) execute strictly inside `gemini-agent.ts` using existing atomic RPCs (`update_cart_item_atomic`, `remove_from_cart_atomic`, `add_to_cart_atomic`). `swap_cart_item` is a multi-step compensating swap (NOT a single cross-statement SQL transaction) with pre-mutation safety/max-50 checks, best-effort rollback, and `SwapCartPartialError` reconciliation. Public `/mcp` preserves **exactly 8 tools**.
 - **Prompt-injection mitigation:** `compactToolResultForModel` omits `descriptionUntrusted` entirely so raw untrusted restaurant descriptions never enter Gemini's prompt context.
-- **Deterministic Genie ETA & budget guards:** `src/lib/domain/eta-filter.ts` applies `calculateDeliveryEta` with authoritative address coordinates, and `gemini-agent.ts` enforces `ETA_LIMIT_EXCEEDED` / `ETA_UNVERIFIABLE` and `BUDGET_LIMIT_EXCEEDED` (`subtotal + ₹30`) before cart mutations *(Genie-only; public `/api/restaurants` & `/mcp` schemas unchanged)*.
+- **Deterministic Genie ETA & budget guards:** `src/lib/domain/eta-filter.ts` applies `calculateDeliveryEta` with authoritative address coordinates, and `gemini-agent.ts` enforces `ETA_LIMIT_EXCEEDED` / `ETA_UNVERIFIABLE`, delivery-fee-inclusive `BUDGET_LIMIT_EXCEEDED` (`subtotal + ₹30`), strict `strictTotalBudget` filtering inside `compactToolResultForModel("get_menu", ...)` / `dishMemory` (`7a3dde2`), and `enforceHighValueConfirmationReply()` (`> ₹2,000` additional confirmation notice — **no separate backend approval token** beyond `order_confirmations`). Public `GET /api/restaurants` & MCP `search_restaurants` also support optional `maxEtaMinutes` + `addressId` using each restaurant's **fastest eligible dish** matching diet/allergen rules (`8a0a5ab`, `e97c1d5`).
 - **Applied forward-only migration `20261227020000`:** Applied and verified live on `fzmzwizallptastezyvl` (`carts_status_check`, `SECURITY DEFINER`, `search_path = public, pg_temp`, `service_role`-only grants, `limits_30_120 = true`, `legacy_converted_count = 0`).
 
 ## Trade-offs, Failure Handling & Honest Limitations

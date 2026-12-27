@@ -1,6 +1,6 @@
 # Twiggy Genie — Hackathon Submission
 
-> **Release Track:** Latest `main` branch release (prior milestone CI `52080535596` and `52095717905` `completed/success`)  
+> **Release Track:** Final functional commit `2c5e221a2986596f69e75b0e8b7ced02b0aea86e` (GitHub Actions CI `52127613639` — `completed/success`)  
 > **Competition:** India AI Open Round 2 — AI Engineer Track
 
 ## 1. Project Title
@@ -60,13 +60,13 @@ Unlike wrapper chatbots that rely on system-prompt wording alone, Twiggy Genie e
 
 ## 13. Current Limitations & Honest Scope
 - **External MCP checkout interoperability:** `place_order` requires out-of-band approval via authenticated `POST /api/orders/approve`; whether the organizer's automated harness executes that separate REST approval step is undocumented/unresolved. Security checks are intentionally preserved.
-- **Group ordering:** Backend API routes (`src/app/api/group-orders/*`) exist, but a shareable participant ordering page and full checkout integration are incomplete.
-- **Simulated commerce only:** No real payment gateway or restaurant dispatch (flat `₹30` delivery fee, `₹0` tax). A live synthetic production order was placed and replay-rejected on `8bfcac5` (`f1d76dc1-3464-44f3-9508-17b5544b62d1`, cleaned up afterward).
-- **Live Gemini evaluations (simulated backend state, `gemini-3.5-flash-lite`):** Separate runs — historical baseline `23/40` (`23/27` completed, `13` rate-limited, `4` phrasing misses); post-fix targeted reruns `3/4` (previously failed), `12/13` (previously rate-limited), and `2/2` (`dataset-33`, `dataset-40` after `get_menu` pre-filter refusal instruction). All runs recorded `0` constraint violations and `0` unauthorized actions. No single fresh 40-intent post-fix run was executed to conserve quota.
+- **Group ordering:** Visible **`Start group order`** buttons in Menu and Cart open `GenieDrawer` with the restaurant pre-selected, generating browser participant links (`/group/<id>?code=...`) with owner/participant roles, participant contributions, and owner-only submission. Manual live two-user flow was confirmed by the project owner (`5/5` unit/isolation tests); no automated live E2E test or group-order history view exists.
+- **Simulated commerce only:** No real payment gateway or restaurant dispatch (flat `₹30` delivery fee, `₹0` tax). A live synthetic production order was placed and replay-rejected on `8bfcac5` (`f1d76dc1-3464-44f3-9508-17b5544b62d1`, cleaned up afterward). Orders `> ₹2,000` require additional UI confirmation (plus Genie's `enforceHighValueConfirmationReply()`), backed by the same single-use `order_confirmations` gate — **no separate backend approval token exists**.
+- **Live Gemini evaluations (simulated backend state, `gemini-3.5-flash-lite`):** Separate runs — historical baseline `23/40` (`23/27` completed, `13` rate-limited, `4` phrasing misses); post-fix targeted reruns `3/4`, `12/13`, and `2/2` (`d33`/`d40`); partial unified run on `a470f17` (`genie-live-eval-final-a470f17.json`: `40` requested, `8` attempted, `7` completed, `5` passed, `2` failed [`dataset-01`, `dataset-05`], `1` rate-limited, `32` skipped, `0` unauthorized); post-fix rerun (`genie-live-eval-postfix-d01-d05.json`: `dataset-01` passed, `dataset-05` has `0` veg Paneer Biryani in Pune dataset). Never combined into a fabricated fresh `40/40` result.
 - **Approval trust boundary:** Dual-auth approval (`cookie` or `Bearer JWT`) proves authenticated consent bound to Supabase identity and server state — not cryptographic proof of physical human presence (no WebAuthn/OTP/CAPTCHA).
 - **Order lifecycle scheduling:** `pg_cron` is not enabled on the current Supabase free-tier DB and `CRON_SECRET` is unset, so orders advance automatically on track/list/SSE reads rather than an autonomous background cron.
 - **Password recovery delivery:** Brevo SMTP (`smtp-relay.brevo.com:587`) and redirect URLs are configured, but live inbox delivery and full end-to-end reset completion have not been manually verified.
-- **Minor UI / tooling notes:** Live weather lookup is disabled by default (`ENABLE_WEATHER_LOOKUP=false`). At exactly `768px` tablet width, `AppHeader` slightly clips `Sign out`. Vercel Dashboard commit-SHA badge was not directly inspected due to expired session.
+- **Weather & minor UI/tooling notes:** Live Open-Meteo weather lookup is enabled in production (`ENABLE_WEATHER_LOOKUP=true`, 5m per-city cache; Bengaluru endpoint verified `weather.available=true`; weather-specific recommendation behavior not independently tested). At exactly `768px` tablet width, `AppHeader` slightly clips `Sign out`. Vercel Dashboard commit-SHA badge was not directly inspected due to expired session.
 
 ## 14. AI Usage Disclosure
 AI coding and image-generation assistants were used during development for implementation hardening, automated tests, documentation drafting, and editorial food-image asset creation. All SQL migrations, safety constraints, MCP authentication checks, and UI/image mappings were verified deterministically prior to release.

@@ -39,7 +39,7 @@ import {
 const FLAT_DELIVERY_FEE_INR = 30;
 
 const CLEAR_BUDGET_RE =
-  /\b(no budget(?: limit| cap)?|remove budget|clear budget|budget doesn'?t matter|any budget|ignore budget)\b/i;
+  /\b(no budget(?: limit| cap)?|remove (?:my |the )?budget(?: limit| cap)?|clear (?:my |the )?budget(?: limit| cap)?|drop (?:my |the )?budget(?: limit| cap)?|forget (?:my |the )?budget(?: limit| cap)?|budget doesn'?t matter|any budget|ignore (?:my |the )?budget)\b/i;
 
 const CLEAR_ETA_RE =
   /\b(no (?:time|eta|delivery) limit|remove (?:time|eta) limit|clear (?:time|eta) limit|(?:time|eta|delivery time) doesn'?t matter|any (?:time|eta))\b/i;
@@ -114,7 +114,29 @@ export function parseStrictTotalBudget(text: string): number | null {
   );
   if (wordAmount !== null) return wordAmount;
 
-  // Priority 3: Explicit total / bill / overall / delivery-inclusive caps.
+  // Priority 3: Explicit budget assignment / update caps:
+  // "My total budget is now ₹900 including delivery", "Set my total budget to ₹1,200",
+  // "Increase my budget to ₹1,200", "Total budget: ₹900", "Keep my budget at 900".
+  // Requires the explicit word "budget" so time durations and quantities never match.
+  const budgetAssignment = extractFirstNonUnitMatch(
+    new RegExp(
+      `\\b(?:total\\s+)?budget\\b\\s*(?:is\\s+now|is|=|:|to|at|of|cap(?:ped)?\\s+(?:is|at)|limit(?:ed)?\\s+(?:is|to|at)|set\\s+to|raised?\\s+to|increased?\\s+to|updated?\\s+to|changed?\\s+to|now)\\s*(?:₹|rs\\.?|inr)?\\s*${amountGroup}(?:\\s*(?:rs\\.?|inr|rupees?))?\\b`,
+      "i"
+    ),
+    1
+  );
+  if (budgetAssignment !== null) return budgetAssignment;
+
+  const budgetVerbFirst = extractFirstNonUnitMatch(
+    new RegExp(
+      `\\b(?:set|raise|increase|lower|reduce|update|change|keep|cap|limit)\\s+(?:my\\s+|the\\s+)?(?:total\\s+|overall\\s+)?budget\\s*(?:to|at|is|now)?\\s*(?:₹|rs\\.?|inr)?\\s*${amountGroup}(?:\\s*(?:rs\\.?|inr|rupees?))?\\b`,
+      "i"
+    ),
+    1
+  );
+  if (budgetVerbFirst !== null) return budgetVerbFirst;
+
+  // Priority 4: Explicit total / bill / overall / delivery-inclusive caps.
   const explicitTotal = extractFirstNonUnitMatch(
     new RegExp(
       `\\b(?:total|bill|overall|order\\s+total)\\b.{0,24}?\\b(?:under|below|max(?:imum)?|at most|<=?|not more than|no more than)\\s*${amountGroup}\\b`,
@@ -424,6 +446,7 @@ function buildSystemInstruction(
     hinglishHints?: HinglishParsedHints;
     activeCartDetails?: CartResult | null;
     maxEtaMinutes?: number | null;
+    strictTotalBudget?: number | null;
     etaDeliveryAddress?: EtaDeliveryAddress | null;
     etaAddressStatus?: "ok" | "missing_address" | "stale_address";
   }
@@ -671,6 +694,12 @@ function buildSystemInstruction(
       .join("\n");
     lines.push(
       `Current active cart items (authoritative read-only snapshot; numbered for ordinal edits like 'remove the second item' or 'reduce the first one to 1'):\nRestaurant: ${sanitizePromptData(extras.activeCartDetails.restaurantName, 120)} (${sanitizePromptData(extras.activeCartDetails.restaurantId, 20)}) | Subtotal: ₹${extras.activeCartDetails.subtotal}\n${cartLines}`
+    );
+  }
+
+  if (extras?.strictTotalBudget !== null && extras?.strictTotalBudget !== undefined) {
+    lines.push(
+      `STRICT ACTIVE TOTAL BUDGET: ₹${extras.strictTotalBudget} (including the flat ₹${FLAT_DELIVERY_FEE_INR} delivery fee). This limit persists across turns until the user explicitly raises or removes the budget — follow-up requests like "Okay, make it four instead" do NOT remove it. Do NOT execute cart mutations that exceed ₹${extras.strictTotalBudget}; explain the projected total and ask the user to explicitly raise or remove the budget first.`
     );
   }
 
@@ -1875,6 +1904,7 @@ export async function runGeminiAgent(params: {
       hinglishHints,
       activeCartDetails,
       maxEtaMinutes,
+      strictTotalBudget,
       etaDeliveryAddress,
       etaAddressStatus,
     });
@@ -2404,7 +2434,26 @@ export async function runGeminiAgent(params: {
               }
 
               if (strictTotalBudget !== null) {
-                const currentCart = await viewCart(params.userId).catch(() => null);
+                let cartReadError = false;
+                const currentCart = await viewCart(params.userId).catch((err) => {
+                  if (err instanceof Error && err.message === "ACTIVE_CART_NOT_FOUND") {
+                    return null;
+                  }
+                  cartReadError = true;
+                  return null;
+                });
+                if (cartReadError) {
+                  const msg = `Could not verify your current cart against your strict total budget of ₹${strictTotalBudget}.`;
+                  toolEvents.push({ name: call.name, status: "error", summary: msg });
+                  emit({ type: "tool", phase: "result", name: call.name, status: "error", summary: msg });
+                  responseParts[idx] = {
+                    functionResponse: {
+                      name: call.name,
+                      response: { error: "BUDGET_UNVERIFIABLE", message: msg },
+                    },
+                  };
+                  continue;
+                }
                 const baseSubtotal =
                   currentCart && currentCart.restaurantId === targetDish.restaurant_id
                     ? currentCart.subtotal
@@ -2414,7 +2463,7 @@ export async function runGeminiAgent(params: {
                   Number(targetDish.price) * parsedAdd.data.quantity +
                   FLAT_DELIVERY_FEE_INR;
                 if (projectedTotal > strictTotalBudget) {
-                  const msg = `Projected total ₹${projectedTotal} (incl. ₹${FLAT_DELIVERY_FEE_INR} delivery fee) exceeds your strict total limit of ₹${strictTotalBudget}. Choose a lower-priced item or reduce quantity.`;
+                  const msg = `Projected total ₹${projectedTotal} (incl. ₹${FLAT_DELIVERY_FEE_INR} delivery fee) exceeds your strict total limit of ₹${strictTotalBudget}. Choose a lower-priced item, reduce quantity, or explicitly raise/remove your budget.`;
                   toolEvents.push({ name: call.name, status: "error", summary: msg });
                   emit({ type: "tool", phase: "result", name: call.name, status: "error", summary: msg });
                   responseParts[idx] = {
@@ -2492,57 +2541,79 @@ export async function runGeminiAgent(params: {
             }
           }
 
-          // Enforce strict total budget (subtotal + ₹30 delivery fee) on qty edits & swaps too.
+          // Enforce strict total budget (subtotal + ₹30 delivery fee) on qty edits & swaps — fail closed.
           if (
             strictTotalBudget !== null &&
             (call.name === "update_cart_item" || call.name === "swap_cart_item")
           ) {
             const currentCart = await viewCart(params.userId).catch(() => null);
-            if (currentCart) {
-              let projectedSubtotal = currentCart.subtotal;
-              let canCheck = true;
-              if (call.name === "update_cart_item") {
-                const parsedEdit = updateCartItemSchema.safeParse(call.args);
-                const existing = parsedEdit.success
-                  ? currentCart.items.find((i) => i.dish_id === parsedEdit.data.dishId)
-                  : undefined;
-                if (parsedEdit.success && existing) {
-                  projectedSubtotal =
-                    currentCart.subtotal -
-                    existing.line_total +
-                    existing.unit_price * parsedEdit.data.quantity;
-                } else {
-                  canCheck = false;
-                }
+            if (!currentCart) {
+              const msg = `Could not verify your current cart against your strict total budget of ₹${strictTotalBudget}.`;
+              toolEvents.push({ name: call.name, status: "error", summary: msg });
+              emit({ type: "tool", phase: "result", name: call.name, status: "error", summary: msg });
+              responseParts[idx] = {
+                functionResponse: {
+                  name: call.name,
+                  response: { error: "BUDGET_UNVERIFIABLE", message: msg },
+                },
+              };
+              continue;
+            }
+            let projectedSubtotal = currentCart.subtotal;
+            let canCheck = true;
+            if (call.name === "update_cart_item") {
+              const parsedEdit = updateCartItemSchema.safeParse(call.args);
+              const existing = parsedEdit.success
+                ? currentCart.items.find((i) => i.dish_id === parsedEdit.data.dishId)
+                : undefined;
+              if (parsedEdit.success && existing) {
+                projectedSubtotal =
+                  currentCart.subtotal -
+                  existing.line_total +
+                  existing.unit_price * parsedEdit.data.quantity;
               } else {
-                const parsedSwap = swapCartItemSchema.safeParse(call.args);
-                const oldItem = parsedSwap.success
-                  ? currentCart.items.find((i) => i.dish_id === parsedSwap.data.oldDishId)
-                  : undefined;
-                const newDish = parsedSwap.success
-                  ? await getDishById(parsedSwap.data.newDishId).catch(() => null)
-                  : null;
-                if (parsedSwap.success && oldItem && newDish) {
-                  const qty = parsedSwap.data.quantity ?? oldItem.quantity;
-                  projectedSubtotal =
-                    currentCart.subtotal - oldItem.line_total + Number(newDish.price) * qty;
-                } else {
-                  canCheck = false;
-                }
+                canCheck = false;
               }
-              const projectedTotal = projectedSubtotal + FLAT_DELIVERY_FEE_INR;
-              if (canCheck && projectedTotal > strictTotalBudget) {
-                const msg = `Projected total ₹${projectedTotal} (incl. ₹${FLAT_DELIVERY_FEE_INR} delivery fee) exceeds your strict total limit of ₹${strictTotalBudget}.`;
-                toolEvents.push({ name: call.name, status: "error", summary: msg });
-                emit({ type: "tool", phase: "result", name: call.name, status: "error", summary: msg });
-                responseParts[idx] = {
-                  functionResponse: {
-                    name: call.name,
-                    response: { error: "BUDGET_LIMIT_EXCEEDED", message: msg },
-                  },
-                };
-                continue;
+            } else {
+              const parsedSwap = swapCartItemSchema.safeParse(call.args);
+              const oldItem = parsedSwap.success
+                ? currentCart.items.find((i) => i.dish_id === parsedSwap.data.oldDishId)
+                : undefined;
+              const newDish = parsedSwap.success
+                ? await getDishById(parsedSwap.data.newDishId).catch(() => null)
+                : null;
+              if (parsedSwap.success && oldItem && newDish) {
+                const qty = parsedSwap.data.quantity ?? oldItem.quantity;
+                projectedSubtotal =
+                  currentCart.subtotal - oldItem.line_total + Number(newDish.price) * qty;
+              } else {
+                canCheck = false;
               }
+            }
+            if (!canCheck) {
+              const msg = `Could not verify the projected total against your strict budget of ₹${strictTotalBudget}.`;
+              toolEvents.push({ name: call.name, status: "error", summary: msg });
+              emit({ type: "tool", phase: "result", name: call.name, status: "error", summary: msg });
+              responseParts[idx] = {
+                functionResponse: {
+                  name: call.name,
+                  response: { error: "BUDGET_UNVERIFIABLE", message: msg },
+                },
+              };
+              continue;
+            }
+            const projectedTotal = projectedSubtotal + FLAT_DELIVERY_FEE_INR;
+            if (projectedTotal > strictTotalBudget) {
+              const msg = `Projected total ₹${projectedTotal} (incl. ₹${FLAT_DELIVERY_FEE_INR} delivery fee) exceeds your strict total limit of ₹${strictTotalBudget}. Explicitly raise or remove your budget to proceed.`;
+              toolEvents.push({ name: call.name, status: "error", summary: msg });
+              emit({ type: "tool", phase: "result", name: call.name, status: "error", summary: msg });
+              responseParts[idx] = {
+                functionResponse: {
+                  name: call.name,
+                  response: { error: "BUDGET_LIMIT_EXCEEDED", message: msg },
+                },
+              };
+              continue;
             }
           }
 

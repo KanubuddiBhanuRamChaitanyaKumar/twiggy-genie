@@ -121,30 +121,35 @@ export function CartItemRow({
   const allergens = item.allergens ?? [];
 
   return (
-    <div className="rounded-[16px] border border-border-subtle bg-surface p-4 transition-colors">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 items-start gap-3.5">
+    <div className="rounded-[14px] border border-border-subtle bg-surface p-3 transition-colors md:rounded-[16px] md:p-4">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <div className="flex min-w-0 items-start gap-3 md:gap-3.5">
           <DishThumbnail
             name={item.name}
             vegType={item.veg_type}
             imageUrl={imageUrl}
+            className="h-12 w-12 rounded-[10px] md:h-14 md:w-14 md:rounded-[12px]"
           />
 
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <VegIndicator type={item.veg_type} />
-              <h3 className="text-balance font-heading text-base font-bold leading-snug text-charcoal">
+            <div className="flex items-start gap-1.5 md:items-center md:gap-2">
+              <VegIndicator type={item.veg_type} showLabel={false} className="mt-0.5 shrink-0 md:mt-0" />
+              <h3 className="text-balance font-heading text-[14px] font-bold leading-snug text-charcoal md:text-base">
                 {item.name}
               </h3>
             </div>
 
-            <p className="mt-1 text-xs font-medium text-secondary">
-              {formatCurrency(item.unit_price)} each
-            </p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-secondary">
+              <span className="tabular-nums">{formatCurrency(item.unit_price)} each</span>
+              <span className="sm:hidden text-border-subtle">·</span>
+              <span className="sm:hidden font-bold tabular-nums text-charcoal">
+                {formatCurrency(item.line_total)}
+              </span>
+            </div>
 
             {allergens.length > 0 ? (
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-secondary">
+              <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-secondary">
                   Allergens:
                 </span>
                 {allergens.map((allergen) => {
@@ -152,7 +157,7 @@ export function CartItemRow({
                   return (
                     <span
                       key={allergen}
-                      className="inline-flex h-5 items-center rounded-full border border-border-subtle bg-subtle px-2 text-[11px] font-medium text-charcoal"
+                      className="inline-flex h-5 items-center rounded-full border border-border-subtle bg-subtle px-1.5 text-[10px] font-medium text-charcoal md:px-2 md:text-[11px]"
                     >
                       {meta.label}
                     </span>
@@ -163,13 +168,13 @@ export function CartItemRow({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 sm:shrink-0 sm:justify-end">
+        <div className="flex items-center justify-between gap-2 pl-[60px] sm:shrink-0 sm:justify-end sm:gap-3 sm:pl-0">
           <div
             role="group"
             aria-label={`Quantity for ${item.name}`}
             aria-busy={isUpdating || undefined}
             className={cn(
-              "inline-flex h-11 w-[7.75rem] shrink-0 items-center justify-between overflow-hidden rounded-[12px] border border-border-subtle bg-success-bg",
+              "inline-flex h-9 w-[6.5rem] shrink-0 items-center justify-between overflow-hidden rounded-[10px] border border-border-subtle bg-success-bg md:h-11 md:w-[7.75rem] md:rounded-[12px]",
               disabled && "opacity-75"
             )}
           >
@@ -182,14 +187,14 @@ export function CartItemRow({
                   ? `Remove ${item.name} from cart`
                   : `Decrease quantity of ${item.name}`
               }
-              className="flex h-[42px] w-11 shrink-0 items-center justify-center rounded-l-[11px] text-forest transition-colors hover:bg-[#d6e9dc] focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-forest disabled:cursor-not-allowed disabled:text-disabled-fg disabled:hover:bg-transparent"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-l-[9px] text-forest transition-colors hover:bg-[#d6e9dc] focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-forest disabled:cursor-not-allowed disabled:text-disabled-fg disabled:hover:bg-transparent md:h-[42px] md:w-11 md:rounded-l-[11px]"
             >
-              <Minus className="h-4 w-4" aria-hidden="true" />
+              <Minus className="h-3.5 w-3.5 md:h-4 md:w-4" aria-hidden="true" />
             </button>
 
             <span
               aria-live="polite"
-              className="flex min-w-6 items-center justify-center px-0.5 text-center text-sm font-bold tabular-nums text-forest"
+              className="flex min-w-5 items-center justify-center px-0.5 text-center text-xs font-bold tabular-nums text-forest md:min-w-6 md:text-sm"
             >
               {item.quantity}
             </span>
@@ -199,13 +204,13 @@ export function CartItemRow({
               onClick={() => onIncrement(item.dish_id, item.quantity + 1)}
               disabled={disabled || atMaxQuantity}
               aria-label={`Increase quantity of ${item.name}`}
-              className="flex h-[42px] w-11 shrink-0 items-center justify-center rounded-r-[11px] text-forest transition-colors hover:bg-[#d6e9dc] focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-forest disabled:cursor-not-allowed disabled:text-disabled-fg disabled:hover:bg-transparent"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-r-[9px] text-forest transition-colors hover:bg-[#d6e9dc] focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-forest disabled:cursor-not-allowed disabled:text-disabled-fg disabled:hover:bg-transparent md:h-[42px] md:w-11 md:rounded-r-[11px]"
             >
-              <Plus className="h-4 w-4" aria-hidden="true" />
+              <Plus className="h-3.5 w-3.5 md:h-4 md:w-4" aria-hidden="true" />
             </button>
           </div>
 
-          <p className="min-w-16 text-right font-heading text-base font-bold tabular-nums text-charcoal">
+          <p className="hidden min-w-16 text-right font-heading text-base font-bold tabular-nums text-charcoal sm:block">
             {formatCurrency(item.line_total)}
           </p>
 
@@ -214,7 +219,7 @@ export function CartItemRow({
             onClick={() => onRequestRemove(item)}
             disabled={disabled}
             aria-label={`Remove ${item.name} from cart`}
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] text-danger-fg transition-colors hover:bg-danger-bg focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-danger disabled:cursor-not-allowed disabled:text-disabled-fg disabled:hover:bg-transparent"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-danger-fg transition-colors hover:bg-danger-bg focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-danger disabled:cursor-not-allowed disabled:text-disabled-fg disabled:hover:bg-transparent md:h-11 md:w-11 md:rounded-[12px]"
           >
             <Trash2 className="h-4 w-4" aria-hidden="true" />
           </button>

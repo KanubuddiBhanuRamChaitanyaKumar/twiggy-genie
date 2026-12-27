@@ -57,7 +57,9 @@ flowchart LR
 
 3. **MCP Server & Transport (`src/lib/mcp/server.ts`, `src/app/mcp/route.ts`)**
    - Stateless Streamable HTTP (`sessionIdGenerator: undefined`, `enableJsonResponse: true`), excluded from `src/proxy.ts` cookie middleware.
-   - Independent Bearer JWT verification via `getSupabaseAdmin().auth.getUser(token)` on `POST`, `GET`, and `DELETE` (`401` if invalid/missing; `405 Allow: POST` on authenticated `GET`/`DELETE`).
+   - Browser `Origin` validation on `POST`, `GET`, and `DELETE` (`403 UNTRUSTED_ORIGIN` for untrusted/malformed origins, no wildcard CORS; allows absent `Origin`, same-origin, loopback for MCP Inspector, and optional `MCP_ALLOWED_ORIGINS`).
+   - Independent Bearer JWT verification via `getSupabaseAdmin().auth.getUser(token)` (`401` if invalid/missing; `405 Allow: POST` on authenticated `GET`/`DELETE`).
+   - `view_cart` returns a valid empty-cart object (`itemCount: 0`, `subtotal: 0`, `items: []`) when no active cart row exists yet while preserving real DB/auth errors as `isError: true`.
    - Exact 8 typed tools with Zod input/output schemas (`src/lib/mcp/output-schemas.ts`):
      `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
    - `search_restaurants` wraps restaurant descriptions in `descriptionUntrusted: { content, trusted: false }`.
@@ -77,7 +79,8 @@ flowchart LR
 
 6. **Domain Services (`src/lib/domain/`)**
    - `eta.service.ts`: Haversine distance travel time (25 km/h) + preparation minutes + 5-minute handoff buffer.
-   - `order.service.ts`: enforces `restaurant.is_open` server-side in both `previewOrder` **and** `placeOrder` (reading the confirmation snapshot before calling `place_order_atomic`), verifies positive prices and live dish safety, and isolates user/order ownership.
+   - `order.service.ts`: enforces `restaurant.is_open` and delivery city compatibility (`DELIVERY_CITY_MISMATCH`) server-side in both `previewOrder` **and** `placeOrder`, verifies positive prices and live dish safety, and isolates user/order ownership.
+   - `cart.service.ts`: routes `addToCart`, `replaceCart`, `updateCartItem`, and `removeFromCart` through atomic PostgreSQL RPCs sharing a per-user advisory lock (`pg_advisory_xact_lock(hashtextextended(p_user_id::text, 0))`) so edits/removals expire unconsumed confirmations atomically; `updateCartItem` and `removeFromCart` fail closed if their RPCs are missing (no non-atomic downgrade).
    - `approval.service.ts`: verifies ownership, expiry, single-use, and live cart-item snapshot match before calling `approve_order_confirmation`.
    - `safety.service.ts`: enforces `veg`, `eggetarian`, `jain`, case-insensitive allergens, `> ₹2,000` hard confirmation gate, `default_budget` warning, and `markExternalContentAsUntrusted`.
 
@@ -122,11 +125,13 @@ Cancellation mirrors this pattern: `POST /api/orders/[orderId]/cancel/approve` i
 | `20261224200000_genie_rate_limits.sql` | `genie_rate_limits` & `consume_genie_rate_limit` |
 | `20261225000000_cart_and_approval_hardening.sql` | `search_path` pinning, `price <= 0` rejection, confirmation expiry on mutation, lock ordering |
 | `20261225120000_eggetarian_eval_ratelimit_and_groups.sql` | `eggetarian` diet, `eval_token_rate_limits` / `consume_eval_token_rate_limit`, `group_orders` / `group_order_items` |
-| `20261226000000_order_lifecycle_and_closed_guard.sql` | Adds `'ACCEPTED'` to `approve_order_cancellation` allowlist + `advance_due_orders()` SQL (`FOR UPDATE SKIP LOCKED` + optional `pg_cron`) |
+| `20261226000000_order_lifecycle_and_closed_guard.sql` | Adds `'ACCEPTED'` to `approve_order_cancellation` allowlist + `advance_due_orders()` SQL (`FOR UPDATE SKIP LOCKED` + optional `pg_cron`) — **applied live** |
+| `20261227000000_stale_confirmation_and_city_guard.sql` | Adds `update_cart_item_atomic` & `remove_from_cart_atomic`, enforces shared per-user advisory lock + canonical `cart_items` snapshot validation inside `approve_order_confirmation` & `place_order_atomic`, adds `DELIVERY_CITY_MISMATCH` and subtotal/total math checks in `place_order_atomic`, and expires sibling unconsumed confirmations |
 
 ## Trade-offs & Limitations
 
 - **Stateless Streamable HTTP MCP** avoids sticky sessions on Vercel serverless at the cost of returning `405` on `GET`/`DELETE`.
-- **Dual Enforcement (TS + Postgres RPCs)** duplicates safety rules intentionally to guarantee concurrency safety and defense in depth (including the `is_open` check inside `placeOrder` on top of the live DB RPC).
+- **Approval Trust Boundary:** `POST /api/orders/approve` and `POST /api/orders/[orderId]/cancel/approve` accept both cookie sessions and Bearer JWTs. This guarantees **authenticated consent** tied to the user's Supabase identity and server-side state, not cryptographic proof of physical human interaction (no WebAuthn/OTP/CAPTCHA).
+- **Dual Enforcement (TS + Postgres RPCs)** duplicates safety rules intentionally to guarantee concurrency safety and defense in depth (including `is_open` and delivery-city checks inside `placeOrder` and `place_order_atomic`).
 - **Simulator Scheduling:** On free-tier hosting without mandatory paid cron, orders advance automatically on every track/list/SSE read using CAS locking. Proactive advancement with zero active viewers requires enabling `CRON_SECRET` on `/api/internal/advance-orders` or enabling Supabase `pg_cron` with `advance_due_orders()`.
-- **Live `approve_order_cancellation` Allowlist:** Migration `20261226000000` must be executed in Supabase SQL Editor for DB-layer MCP cancellation approval during the `'ACCEPTED'` status (already handled safely in `PLACED`/`PREPARING` and UI helpers).
+- **Real Concurrency Verification:** Forward-only migration `20261227000000` closes the SQL stale-confirmation race by design, but multi-session PostgreSQL race tests require a real Postgres instance (none available locally; mocked unit tests do not establish DB concurrency correctness).

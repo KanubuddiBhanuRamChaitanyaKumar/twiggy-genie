@@ -39,13 +39,13 @@ export function BillDetailsCard({
       <aside className="space-y-4 lg:sticky lg:top-24">
         <Card
           padding="lg"
-          className="rounded-[24px] shadow-card"
+          className="rounded-[18px] p-4 shadow-card md:rounded-[24px] md:p-6"
         >
-          <h2 className="font-heading text-lg font-bold leading-6 text-charcoal">
+          <h2 className="font-heading text-base font-bold leading-6 text-charcoal md:text-lg">
             Bill details
           </h2>
 
-          <dl className="mt-5 space-y-3 text-sm">
+          <dl className="mt-4 space-y-2.5 text-sm md:mt-5 md:space-y-3">
             <div className="flex items-center justify-between gap-4">
               <dt className="text-secondary">Item subtotal</dt>
               <dd className="font-medium tabular-nums text-charcoal">
@@ -58,13 +58,18 @@ export function BillDetailsCard({
               <dd className="font-medium tabular-nums text-charcoal">
                 {isPreview && deliveryFee !== undefined
                   ? formatCurrency(deliveryFee)
-                  : "Calculated at preview"}
+                  : "Calculated at verification"}
               </dd>
             </div>
 
-            <div className="flex items-center justify-between gap-4 border-t border-border-subtle pt-4">
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-secondary">Taxes</dt>
+              <dd className="font-medium tabular-nums text-charcoal">₹0</dd>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 border-t border-border-subtle pt-3.5 md:pt-4">
               <dt className="font-heading text-base font-bold text-charcoal">
-                {isPreview ? "Total payable" : "Subtotal"}
+                {isPreview ? "Verified order total" : "Cart subtotal"}
               </dt>
               <dd className="font-heading text-lg font-bold tabular-nums text-charcoal">
                 {formatCurrency(displayTotal)}
@@ -75,8 +80,8 @@ export function BillDetailsCard({
           <p className="mt-3 text-xs leading-relaxed text-secondary">
             {helperNote ??
               (isPreview
-                ? "Your order is placed only after you explicitly confirm."
-                : "Subtotal before delivery fee. Final total and estimated delivery time are shown at preview.")}
+                ? "Simulated order — no real payment is charged. Your order is placed only after you explicitly confirm."
+                : "Cart subtotal before delivery fee. Verify your order next to lock in fees, ETA, and final total.")}
           </p>
         </Card>
 
@@ -86,10 +91,13 @@ export function BillDetailsCard({
           className="hidden items-center justify-between gap-3 rounded-[16px] bg-forest p-3 pl-5 text-canvas shadow-card lg:flex"
         >
           <div className="min-w-0 leading-tight">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-mist">
+              {isPreview ? "Verified total" : "Cart subtotal"}
+            </p>
             <p className="font-heading text-xl font-bold tabular-nums">
               {formatCurrency(displayTotal)}
             </p>
-            <p className="mt-0.5 text-xs text-mist">{itemLabel}</p>
+            <p className="text-xs text-mist">{itemLabel}</p>
           </div>
 
           <button
@@ -110,19 +118,22 @@ export function BillDetailsCard({
         </div>
       </aside>
 
-      {/* Mobile & Tablet sticky Forest/Lime CTA bar (above MobileBottomNav z-30, below Dialog z-50) */}
+      {/* Mobile & Tablet sticky Forest/Lime CTA bar (above 56px MobileBottomNav z-30, below Dialog z-50) */}
       <div
         role="region"
-        aria-label={isPreview ? "Order total and confirmation" : "Cart total and checkout"}
+        aria-label={isPreview ? "Verified order total and placement" : "Cart subtotal and review"}
         data-surface="forest"
-        className="fixed inset-x-0 z-40 px-4 bottom-[calc(77px+env(safe-area-inset-bottom))] md:bottom-[calc(16px+env(safe-area-inset-bottom))] lg:hidden"
+        className="fixed inset-x-0 z-40 px-3 bottom-[calc(56px+env(safe-area-inset-bottom)+8px)] md:px-4 md:bottom-[calc(16px+env(safe-area-inset-bottom))] lg:hidden"
       >
         <div className="mx-auto flex max-w-lg items-center justify-between gap-3 rounded-[16px] border border-forest-deep/30 bg-forest p-2.5 pl-4 text-canvas shadow-rail">
           <div className="min-w-0 leading-tight">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-mist">
+              {isPreview ? "Verified total" : "Subtotal"}
+            </p>
             <p className="font-heading text-lg font-bold tabular-nums">
               {formatCurrency(displayTotal)}
             </p>
-            <p className="text-xs text-mist">{itemLabel}</p>
+            <p className="text-[11px] text-mist">{itemLabel}</p>
           </div>
 
           <button

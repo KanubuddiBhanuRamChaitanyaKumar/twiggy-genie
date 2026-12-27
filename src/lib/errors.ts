@@ -51,6 +51,8 @@ const KNOWN_ERROR_MESSAGES: Record<string, string> = {
     "A dish price has changed since you added it. Please review your cart and try again.",
   DELIVERY_ADDRESS_NOT_FOUND:
     "The selected delivery address could not be found. Please choose another address.",
+  DELIVERY_CITY_MISMATCH:
+    "Your selected delivery address is in a different city than this restaurant. Please choose an address in the same city.",
   ADDRESS_NOT_FOUND: "We could not find that delivery address.",
   INVALID_ADDRESS_ID: "Please specify a valid delivery address.",
   ADDRESS_ID_REQUIRED: "Please select a delivery address first.",

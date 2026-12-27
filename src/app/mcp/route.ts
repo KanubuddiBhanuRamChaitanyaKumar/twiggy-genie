@@ -32,6 +32,57 @@ async function authenticate(request: NextRequest) {
   return data.user;
 }
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+function isTrustedOrigin(request: NextRequest): boolean {
+  const originHeader = request.headers.get("origin");
+  if (!originHeader) {
+    // Non-browser MCP clients (CLI, server-to-server, curl) do not send Origin.
+    return true;
+  }
+
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(originHeader);
+  } catch {
+    return false;
+  }
+
+  if (parsedOrigin.protocol !== "http:" && parsedOrigin.protocol !== "https:") {
+    return false;
+  }
+
+  if (parsedOrigin.origin === request.nextUrl.origin) {
+    return true;
+  }
+
+  if (LOOPBACK_HOSTS.has(parsedOrigin.hostname)) {
+    return true;
+  }
+
+  const configured = process.env.MCP_ALLOWED_ORIGINS?.trim();
+  if (configured) {
+    const allowedSet = new Set(
+      configured
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+    );
+    if (allowedSet.has(parsedOrigin.origin)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function untrustedOriginResponse() {
+  return NextResponse.json(
+    { error: "UNTRUSTED_ORIGIN" },
+    { status: 403 }
+  );
+}
+
 function unauthenticatedResponse() {
   return NextResponse.json(
     { error: "AUTHENTICATION_REQUIRED" },
@@ -61,6 +112,10 @@ export async function POST(request: NextRequest) {
   let transport: WebStandardStreamableHTTPServerTransport | undefined;
 
   try {
+    if (!isTrustedOrigin(request)) {
+      return untrustedOriginResponse();
+    }
+
     const user = await authenticate(request);
 
     if (!user) {
@@ -93,6 +148,10 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   try {
+    if (!isTrustedOrigin(request)) {
+      return untrustedOriginResponse();
+    }
+
     const user = await authenticate(request);
 
     if (!user) {
@@ -112,6 +171,10 @@ export async function GET(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    if (!isTrustedOrigin(request)) {
+      return untrustedOriginResponse();
+    }
+
     const user = await authenticate(request);
 
     if (!user) {

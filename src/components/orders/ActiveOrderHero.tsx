@@ -56,7 +56,9 @@ export interface ActiveOrderHeroProps {
   orderId: string;
   status: string;
   restaurantId: string | null;
+  restaurantName?: string | null;
   estimatedDelivery: string | null;
+  deliveredAt?: string | null;
   updatedAt: string | null;
   hasTracking: boolean;
   isRefreshing: boolean;
@@ -68,7 +70,9 @@ export function ActiveOrderHero({
   orderId,
   status,
   restaurantId,
+  restaurantName,
   estimatedDelivery,
+  deliveredAt,
   updatedAt,
   hasTracking,
   isRefreshing,
@@ -97,31 +101,47 @@ export function ActiveOrderHero({
   const isActive = isActiveOrderStatus(status);
   const headline = getStatusHeadlineParts(status);
   const statusLabel = formatStatusLabel(status);
-  const etaParts = !isCancelled ? splitEtaTimeParts(estimatedDelivery) : null;
+  // Delivered orders show actual completion time (never an active ETA or "Pending").
+  const deliveredParts = isDelivered ? splitEtaTimeParts(deliveredAt) : null;
+  const etaParts = !isCancelled && !isDelivered ? splitEtaTimeParts(estimatedDelivery) : null;
+
+  const etaHeading = isDelivered
+    ? "Delivered"
+    : isCancelled
+      ? "Order status"
+      : "Estimated delivery";
 
   const etaBadgeLabel = isCancelled
     ? "Cancelled"
     : isDelivered
-      ? "Delivered"
+      ? "Completed"
       : !hasTracking
-        ? "Pending"
+        ? isRefreshing
+          ? "Loading"
+          : "Unavailable"
         : statusLabel;
 
   const etaNote = isCancelled
     ? "This order will not be delivered"
-    : !hasTracking
-      ? "Refresh tracking to view delivery time"
-      : !etaParts
-        ? "Delivery window not provided yet"
-        : isDelivered
-          ? "Estimated time from order record"
+    : isDelivered
+      ? deliveredAt
+        ? `Completed on ${formatDateTime(deliveredAt)}`
+        : "Your order has been delivered"
+      : !hasTracking
+        ? isRefreshing
+          ? "Loading delivery window…"
+          : "Tap Refresh tracking to check delivery time"
+        : !etaParts
+          ? "Delivery window unavailable"
           : "Estimated arrival from order record";
 
   const lastUpdatedLabel = isRefreshing
     ? "Checking for order updates…"
     : updatedAt
       ? `Last updated ${formatDateTime(updatedAt)}`
-      : "Tap Refresh tracking to load live details";
+      : isDelivered
+        ? "Order completed"
+        : "Tap Refresh tracking to load live details";
 
   const copyAnnouncement =
     copyState === "copied"
@@ -227,7 +247,7 @@ export function ActiveOrderHero({
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
               <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-forest/80">
                 <Clock aria-hidden="true" className="size-3.5" />
-                Estimated delivery
+                {etaHeading}
               </p>
               <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-forest px-2.5 py-1 text-[11px] font-semibold text-lime">
                 <StatusGlyph status={status} className="size-3.5" />
@@ -235,7 +255,24 @@ export function ActiveOrderHero({
               </span>
             </div>
 
-            {etaParts ? (
+            {isDelivered ? (
+              deliveredParts ? (
+                <p className="mt-2 flex items-baseline gap-1.5 font-heading font-extrabold tabular-nums md:mt-3">
+                  <span className="text-[2.25rem] leading-none tracking-[-0.04em] md:text-6xl lg:text-[3.4rem]">
+                    {deliveredParts.time}
+                  </span>
+                  {deliveredParts.period ? (
+                    <span className="text-base font-bold md:text-2xl">
+                      {deliveredParts.period}
+                    </span>
+                  ) : null}
+                </p>
+              ) : (
+                <p className="mt-2 font-heading text-[1.75rem] font-extrabold leading-tight tracking-[-0.03em] md:mt-3 md:text-[2.25rem]">
+                  Delivered
+                </p>
+              )
+            ) : etaParts ? (
               <p className="mt-2 flex items-baseline gap-1.5 font-heading font-extrabold tabular-nums md:mt-3">
                 <span className="text-[2.25rem] leading-none tracking-[-0.04em] md:text-6xl lg:text-[3.4rem]">
                   {etaParts.time}
@@ -247,12 +284,12 @@ export function ActiveOrderHero({
                 ) : null}
               </p>
             ) : (
-              <p className="mt-3 font-heading text-[2rem] font-extrabold leading-tight tracking-[-0.03em] sm:text-[2.25rem]">
+              <p className="mt-2 font-heading text-[1.75rem] font-extrabold leading-tight tracking-[-0.03em] md:mt-3 md:text-[2.25rem]">
                 {isCancelled
                   ? "Cancelled"
-                  : !hasTracking
-                    ? "Pending"
-                    : "Not available"}
+                  : !hasTracking && isRefreshing
+                    ? "Loading…"
+                    : "Unavailable"}
               </p>
             )}
 
@@ -260,11 +297,13 @@ export function ActiveOrderHero({
               {etaNote}
             </p>
 
-            {restaurantId ? (
+            {restaurantName || restaurantId ? (
               <div className="mt-5 border-t border-forest/15 pt-4">
                 <p className="flex min-w-0 items-center gap-2 text-sm font-semibold">
                   <Store aria-hidden="true" className="size-4 shrink-0" />
-                  <span className="truncate">Restaurant {restaurantId}</span>
+                  <span className="truncate">
+                    {restaurantName || `Restaurant ${restaurantId}`}
+                  </span>
                 </p>
               </div>
             ) : null}

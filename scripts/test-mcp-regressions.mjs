@@ -1415,10 +1415,13 @@ test("replaceCart enforces atomicity, Jain diet, allergen restrictions, and open
 
 test("MCP handles empty carts safely on view_cart and preview_order", async () => {
   await withMcpClient(TEST_USER_A, async (client) => {
-    // Case 1: no active cart row yet -> fails closed with ACTIVE_CART_NOT_FOUND.
+    // Case 1: no active cart row yet -> view_cart returns a successful empty cart snapshot.
     const noCartView = await client.callTool({ name: "view_cart", arguments: {} });
-    assert.equal(noCartView.isError, true);
-    assert.match(noCartView.content?.[0]?.text ?? "", /ACTIVE_CART_NOT_FOUND/);
+    assert.equal(Boolean(noCartView.isError), false);
+    const noCartPayload = parseStructured(noCartView);
+    assert.equal(noCartPayload.itemCount, 0);
+    assert.equal(noCartPayload.subtotal, 0);
+    assert.deepEqual(noCartPayload.items, []);
 
     const noCartPreview = await client.callTool({
       name: "preview_order",

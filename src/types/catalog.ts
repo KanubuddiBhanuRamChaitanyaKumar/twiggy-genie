@@ -39,6 +39,7 @@ export type Cart = {
   cartId: string;
   restaurantId: string;
   restaurantName: string;
+  restaurantCity?: string;
   items: CartItem[];
   itemCount: number;
   subtotal: number;

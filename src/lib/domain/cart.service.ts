@@ -510,8 +510,50 @@ export async function viewCart(
   return formatCartResult(cart, restaurant, cartItemsResult.data ?? []);
 }
 
+const KNOWN_UPDATE_CART_ERROR_CODES = [
+  "AUTHENTICATION_REQUIRED",
+  "INVALID_QUANTITY",
+  "ACTIVE_CART_NOT_FOUND",
+  "DISH_NOT_IN_CART_RESTAURANT",
+  "INVALID_DISH_PRICE",
+  "RESTAURANT_CLOSED",
+  "PROFILE_NOT_FOUND",
+  "DIET_VIOLATION",
+  "JAIN_DIET_VIOLATION",
+  "ALLERGEN_VIOLATION",
+  "CART_ITEM_NOT_FOUND",
+] as const;
+
+const KNOWN_REMOVE_CART_ERROR_CODES = [
+  "AUTHENTICATION_REQUIRED",
+  "DISH_ID_REQUIRED",
+  "ACTIVE_CART_NOT_FOUND",
+  "CART_ITEM_NOT_FOUND",
+  "RESTAURANT_NOT_FOUND",
+] as const;
+
+function mapKnownCartRpcError(
+  rawMessage: string,
+  codes: readonly string[],
+  fallback: string
+): string {
+  for (const code of codes) {
+    if (
+      rawMessage === code ||
+      rawMessage.startsWith(`${code}:`) ||
+      rawMessage.startsWith(`${code} `)
+    ) {
+      return rawMessage;
+    }
+  }
+  return fallback;
+}
+
 /**
- * Set the quantity of an existing cart item.
+ * Set the quantity of an existing cart item using the atomic PostgreSQL
+ * `update_cart_item_atomic` RPC (serialized via the shared per-user advisory
+ * lock so quantity edits and confirmation invalidation commit atomically).
+ * Fails closed if the RPC is unavailable — never downgrades to non-atomic writes.
  */
 export async function updateCartItem(
   userId: string,
@@ -525,87 +567,42 @@ export async function updateCartItem(
   }
 
   const filters = updateCartItemSchema.parse(input);
-
   const supabase = getSupabaseAdmin();
 
-  // Wave 1: independent reads — active cart, dish, and safety profile.
-  const [cart, dish, profile] = await Promise.all([
-    getActiveCart(userId),
-    getDishById(filters.dishId),
-    getUserSafetyProfile(userId),
-  ]);
-
-  if (!cart) {
-    throw new Error("ACTIVE_CART_NOT_FOUND");
-  }
-
-  if (!dish || dish.restaurant_id !== cart.restaurant_id) {
-    throw new Error("DISH_NOT_IN_CART_RESTAURANT");
-  }
-
-  const dishPrice = Number(dish.price);
-  if (!Number.isFinite(dishPrice) || dishPrice <= 0) {
-    throw new Error("INVALID_DISH_PRICE");
-  }
-
-  // Wave 2: restaurant availability and cart item lookup are independent.
-  const [restaurant, existingItemResult] = await Promise.all([
-    getRestaurantById(cart.restaurant_id),
-    supabase
-      .from("cart_items")
-      .select("id")
-      .eq("cart_id", cart.id)
-      .eq("dish_id", dish.id)
-      .maybeSingle(),
-  ]);
-
-  if (!restaurant || !restaurant.is_open) {
-    throw new Error("RESTAURANT_CLOSED");
-  }
-
-  assertDishAllowed(dish, profile);
-
-  if (existingItemResult.error) {
-    throw new Error("CART_LOOKUP_FAILED");
-  }
-
-  if (!existingItemResult.data) {
-    throw new Error("CART_ITEM_NOT_FOUND");
-  }
-
-  const { error } = await supabase
-    .from("cart_items")
-    .update({
-      quantity: filters.quantity,
-      unit_price: dishPrice,
-    })
-    .eq("id", existingItemResult.data.id)
-    .eq("cart_id", cart.id);
+  const { data, error } = await supabase.rpc("update_cart_item_atomic", {
+    p_user_id: userId,
+    p_dish_id: filters.dishId,
+    p_quantity: filters.quantity,
+  });
 
   if (error) {
-    throw new Error("CART_UPDATE_FAILED");
+    throw new Error(
+      mapKnownCartRpcError(
+        error.message,
+        KNOWN_UPDATE_CART_ERROR_CODES,
+        "CART_UPDATE_FAILED"
+      )
+    );
   }
 
-  await supabase
-    .from("carts")
-    .update({ updated_at: new Date().toISOString() })
-    .eq("id", cart.id)
-    .eq("user_id", userId);
+  if (
+    data &&
+    typeof data === "object" &&
+    "cartId" in data &&
+    "restaurantId" in data &&
+    "items" in data
+  ) {
+    return data as CartResult;
+  }
 
-  // Expire any unconsumed order confirmations tied to this cart because quantities changed.
-  await supabase
-    .from("order_confirmations")
-    .update({ expires_at: new Date(Date.now() - 1000).toISOString() })
-    .eq("cart_id", cart.id)
-    .eq("user_id", userId)
-    .is("consumed_at", null)
-    .gt("expires_at", new Date().toISOString());
-
-  return buildCartView(cart, restaurant);
+  throw new Error("CART_UPDATE_FAILED");
 }
 
 /**
- * Remove a dish from the authenticated user's active cart.
+ * Remove a dish from the authenticated user's active cart using the atomic
+ * PostgreSQL `remove_from_cart_atomic` RPC so item removal and confirmation
+ * invalidation commit inside one serialized transaction.
+ * Fails closed if the RPC is unavailable — never downgrades to non-atomic writes.
  */
 export async function removeFromCart(
   userId: string,
@@ -622,59 +619,32 @@ export async function removeFromCart(
 
   const supabase = getSupabaseAdmin();
 
-  const cart = await getActiveCart(userId);
-
-  if (!cart) {
-    throw new Error("ACTIVE_CART_NOT_FOUND");
-  }
-
-  const { data: deletedItems, error } = await supabase
-    .from("cart_items")
-    .delete()
-    .eq("cart_id", cart.id)
-    .eq("dish_id", parsedDishId.data)
-    .select("id");
+  const { data, error } = await supabase.rpc("remove_from_cart_atomic", {
+    p_user_id: userId,
+    p_dish_id: parsedDishId.data,
+  });
 
   if (error) {
-    throw new Error("CART_REMOVE_FAILED");
+    throw new Error(
+      mapKnownCartRpcError(
+        error.message,
+        KNOWN_REMOVE_CART_ERROR_CODES,
+        "CART_REMOVE_FAILED"
+      )
+    );
   }
 
-  if (!deletedItems || deletedItems.length === 0) {
-    throw new Error("CART_ITEM_NOT_FOUND");
+  if (
+    data &&
+    typeof data === "object" &&
+    "cartId" in data &&
+    "restaurantId" in data &&
+    "items" in data
+  ) {
+    return data as CartResult;
   }
 
-  await supabase
-    .from("carts")
-    .update({ updated_at: new Date().toISOString() })
-    .eq("id", cart.id)
-    .eq("user_id", userId);
-
-  // Expire any unconsumed order confirmations tied to this cart because items changed.
-  await supabase
-    .from("order_confirmations")
-    .update({ expires_at: new Date(Date.now() - 1000).toISOString() })
-    .eq("cart_id", cart.id)
-    .eq("user_id", userId)
-    .is("consumed_at", null)
-    .gt("expires_at", new Date().toISOString());
-
-  const [restaurant, cartItemsResult] = await Promise.all([
-    getRestaurantById(cart.restaurant_id),
-    supabase
-      .from("cart_items")
-      .select("id, cart_id, dish_id, quantity, unit_price")
-      .eq("cart_id", cart.id),
-  ]);
-
-  if (!restaurant) {
-    throw new Error("RESTAURANT_NOT_FOUND");
-  }
-
-  if (cartItemsResult.error) {
-    throw new Error("CART_LOOKUP_FAILED");
-  }
-
-  return formatCartResult(cart, restaurant, cartItemsResult.data ?? []);
+  throw new Error("CART_REMOVE_FAILED");
 }
 
 const KNOWN_REPLACE_CART_ERROR_CODES = [

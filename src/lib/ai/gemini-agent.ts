@@ -412,7 +412,7 @@ function buildSystemInstruction(
         ? `, default budget ₹${cp.defaultBudget}`
         : "";
     lines.push(
-      `User's saved safety profile (ALWAYS enforced server-side): diet=${sanitizePromptData(cp.diet, 20)}, excluded allergens=[${sanitizePromptData(allergenList, 120)}]${budgetText}. When the user asks for any dish that conflicts with their saved diet or excluded allergens, explicitly explain that you cannot order or recommend it due to their saved restriction and offer safe alternatives from the menu.`
+      `User's saved safety profile (ALWAYS enforced server-side): diet=${sanitizePromptData(cp.diet, 20)}, excluded allergens=[${sanitizePromptData(allergenList, 120)}]${budgetText}. Note that get_menu automatically hides restricted dishes before you see them. Whenever the user requests a dish or ingredient that conflicts with their saved diet or excluded allergens (even if omitted from get_menu results), explicitly state that you cannot order or recommend it because of their saved restriction and offer safe alternatives from the filtered menu.`
     );
   }
 

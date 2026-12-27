@@ -26,6 +26,7 @@ const KNOWN_PLACE_ORDER_ERRORS = [
   "INVALID_CONFIRMATION_ID",
   "CART_IS_EMPTY",
   "RESTAURANT_CLOSED",
+  "DELIVERY_CITY_MISMATCH",
   "DIET_VIOLATION",
   "JAIN_DIET_VIOLATION",
   "ALLERGEN_VIOLATION",
@@ -190,6 +191,18 @@ export async function previewOrder(
     throw new Error("RESTAURANT_CLOSED");
   }
 
+  // Delivery city consistency guard: never allow checkout when the selected
+  // delivery address is in a different city than the restaurant.
+  if (
+    restaurant.city &&
+    address.city &&
+    restaurant.city.trim().toLowerCase() !== address.city.trim().toLowerCase()
+  ) {
+    throw new Error(
+      `DELIVERY_CITY_MISMATCH: Selected address is in ${address.city}, but ${restaurant.name} is in ${restaurant.city}. Please select an address in ${restaurant.city}.`
+    );
+  }
+
   // Re-fetch current dish records and enforce safety again.
   const currentDishes = await Promise.all(
     cart.items.map((item) => getDishById(item.dish_id))
@@ -345,13 +358,28 @@ export async function placeOrder(
       .maybeSingle();
 
     if (!confError && confRow) {
-      const snapshotRestId = (
-        confRow.snapshot as { restaurant_id?: unknown } | null
-      )?.restaurant_id;
+      const snapshot = confRow.snapshot as {
+        restaurant_id?: unknown;
+        delivery_address?: { city?: unknown } | null;
+      } | null;
+      const snapshotRestId = snapshot?.restaurant_id;
       if (typeof snapshotRestId === "string" && snapshotRestId.trim()) {
         const restaurant = await getRestaurantById(snapshotRestId);
         if (!restaurant || !restaurant.is_open) {
           throw new Error("RESTAURANT_CLOSED");
+        }
+        const addrCity =
+          typeof snapshot?.delivery_address?.city === "string"
+            ? snapshot.delivery_address.city.trim()
+            : "";
+        const restCity =
+          typeof restaurant.city === "string" ? restaurant.city.trim() : "";
+        if (
+          addrCity &&
+          restCity &&
+          addrCity.toLowerCase() !== restCity.toLowerCase()
+        ) {
+          throw new Error("DELIVERY_CITY_MISMATCH");
         }
       }
     }
@@ -695,8 +723,8 @@ export async function listOrders(userId: string) {
     throw new Error("ORDER_HISTORY_FAILED");
   }
 
-  const orders = data ?? [];
-  const activeIds = orders
+  let rawOrders = data ?? [];
+  const activeIds = rawOrders
     .filter((o) => {
       const st = String(o.status ?? "").toUpperCase();
       return st !== "DELIVERED" && st !== "CANCELLED";
@@ -720,9 +748,90 @@ export async function listOrders(userId: string) {
         .eq("user_id", userId)
         .order("created_at", { ascending: false })
         .limit(20);
-      if (refreshed) return refreshed;
+      if (refreshed) {
+        rawOrders = refreshed;
+      }
     }
   }
 
-  return orders;
+  const orders = rawOrders;
+  if (orders.length === 0) {
+    return [];
+  }
+
+  const orderIds = orders.map((o) => String(o.id));
+  const restaurantIds = Array.from(
+    new Set(orders.map((o) => String(o.restaurant_id)).filter(Boolean))
+  );
+
+  const [restaurantsRes, orderItemsRes, deliveredEventsRes] = await Promise.all([
+    restaurantIds.length > 0
+      ? supabase
+          .from("restaurants")
+          .select("id, name, city, cuisine, is_open")
+          .in("id", restaurantIds)
+      : Promise.resolve({ data: [], error: null }),
+    supabase
+      .from("order_items")
+      .select("id, order_id, dish_id, dish_name, quantity, unit_price")
+      .in("order_id", orderIds)
+      .order("created_at", { ascending: true }),
+    supabase
+      .from("order_events")
+      .select("order_id, new_status, created_at")
+      .in("order_id", orderIds)
+      .eq("new_status", "DELIVERED")
+      .order("created_at", { ascending: false }),
+  ]);
+
+  const restById = new Map(
+    (restaurantsRes.data ?? []).map((r) => [String(r.id), r])
+  );
+  const itemsByOrderId = new Map<
+    string,
+    Array<{
+      id: string;
+      dish_id: string;
+      dish_name: string;
+      quantity: number;
+      unit_price: number;
+      line_total: number;
+    }>
+  >();
+  for (const row of orderItemsRes.data ?? []) {
+    const oid = String(row.order_id);
+    const quantity = Number(row.quantity);
+    const unitPrice = Number(row.unit_price);
+    const list = itemsByOrderId.get(oid) ?? [];
+    list.push({
+      id: String(row.id),
+      dish_id: String(row.dish_id),
+      dish_name: String(row.dish_name),
+      quantity,
+      unit_price: unitPrice,
+      line_total: Number((quantity * unitPrice).toFixed(2)),
+    });
+    itemsByOrderId.set(oid, list);
+  }
+  const deliveredAtByOrderId = new Map<string, string>();
+  for (const ev of deliveredEventsRes.data ?? []) {
+    const oid = String(ev.order_id);
+    if (!deliveredAtByOrderId.has(oid)) {
+      deliveredAtByOrderId.set(oid, String(ev.created_at));
+    }
+  }
+
+  return orders.map((order) => {
+    const oid = String(order.id);
+    const rest = restById.get(String(order.restaurant_id));
+    return {
+      ...order,
+      restaurant_name: rest ? String(rest.name) : null,
+      restaurant_city: rest ? String(rest.city) : null,
+      restaurant_cuisine: rest ? String(rest.cuisine) : null,
+      restaurant_is_open: rest ? Boolean(rest.is_open) : null,
+      items: itemsByOrderId.get(oid) ?? [],
+      delivered_at: deliveredAtByOrderId.get(oid) ?? null,
+    };
+  });
 }

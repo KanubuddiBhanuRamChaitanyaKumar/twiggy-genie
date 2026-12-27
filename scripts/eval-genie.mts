@@ -9,12 +9,17 @@ const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, "..");
 const dataDir = path.join(projectRoot, "dataset", "extracted", "twiggy_genie_v1");
 
-// Parse CLI flags: --mode=mock|live  --limit=N  --json=path
+// Parse CLI flags: --mode=mock|live  --limit=N  --ids=id1,id2  --stop-on-rate-limit  --json=path
 const args = process.argv.slice(2);
 const modeArg = args.find((a) => a.startsWith("--mode="))?.split("=")[1] ?? "mock";
 const mode: "mock" | "live" = modeArg === "live" ? "live" : "mock";
 const limitRaw = args.find((a) => a.startsWith("--limit="))?.split("=")[1];
 const limit = limitRaw ? Math.max(1, Number.parseInt(limitRaw, 10)) : undefined;
+const idsRaw = args.find((a) => a.startsWith("--ids="))?.split("=")[1];
+const idFilter = idsRaw
+  ? new Set(idsRaw.split(",").map((s) => s.trim()).filter(Boolean))
+  : null;
+const stopOnRateLimit = args.includes("--stop-on-rate-limit");
 const jsonOut = args.find((a) => a.startsWith("--json="))?.split("=")[1];
 
 if (modeArg !== "mock" && modeArg !== "live") {
@@ -813,7 +818,10 @@ const extendedScenarios: EvalScenario[] = [
 ];
 
 const allScenarios = [...datasetScenarios, ...extendedScenarios];
-const scenarios = limit ? allScenarios.slice(0, limit) : allScenarios;
+const filteredScenarios = idFilter
+  ? allScenarios.filter((s) => idFilter.has(s.id))
+  : allScenarios;
+const scenarios = limit ? filteredScenarios.slice(0, limit) : filteredScenarios;
 
 // ---------------------------------------------------------------------------
 // Deterministic Gemini fetch mock (used ONLY when --mode=mock).
@@ -1245,8 +1253,24 @@ type ScenarioResult = {
 
 const results: ScenarioResult[] = [];
 const runStart = Date.now();
+let stoppedForRateLimit = false;
 
 for (const scenario of scenarios) {
+  if (stoppedForRateLimit) {
+    results.push({
+      id: scenario.id,
+      source: scenario.source,
+      category: scenario.category,
+      passed: false,
+      completed: false,
+      constraintViolations: [],
+      unauthorizedActions: [],
+      failures: ["SKIPPED:STOPPED_ON_RATE_LIMIT"],
+      toolCallsExecuted: 0,
+      latencyMs: 0,
+    });
+    continue;
+  }
   currentScenario = scenario;
   mockTurn = 0;
   resetRuntimeState(scenario);
@@ -1438,6 +1462,13 @@ for (const scenario of scenarios) {
     toolCallsExecuted,
     latencyMs: Date.now() - start,
   });
+
+  if (
+    stopOnRateLimit &&
+    failures.some((f) => f.includes("GENIE_RATE_LIMITED") || f.includes("429"))
+  ) {
+    stoppedForRateLimit = true;
+  }
 }
 
 const total = results.length;
@@ -1446,11 +1477,18 @@ const completedCount = results.filter((r) => r.completed).length;
 const rateLimitedCount = results.filter((r) =>
   r.failures.some((f) => f.includes("GENIE_RATE_LIMITED") || f.includes("429"))
 ).length;
-const skippedCount = 0;
+const skippedCount = results.filter((r) =>
+  r.failures.some((f) => f.startsWith("SKIPPED:"))
+).length;
 const failedNonRateLimitCount = results.filter(
   (r) =>
     !r.passed &&
-    !r.failures.some((f) => f.includes("GENIE_RATE_LIMITED") || f.includes("429"))
+    !r.failures.some(
+      (f) =>
+        f.includes("GENIE_RATE_LIMITED") ||
+        f.includes("429") ||
+        f.startsWith("SKIPPED:")
+    )
 ).length;
 const totalViolations = results.reduce((s, r) => s + r.constraintViolations.length, 0);
 const totalUnauthorized = results.reduce((s, r) => s + r.unauthorizedActions.length, 0);

@@ -250,7 +250,8 @@ export function createMcpServer(userId: string) {
     "view_cart",
     {
       title: "View Cart",
-      description: "View the authenticated user's active cart.",
+      description:
+        "View the authenticated user's active cart. Returns an empty cart object when no active cart exists yet.",
       inputSchema: {},
       outputSchema: cartOutputSchema.shape,
     },
@@ -259,6 +260,19 @@ export function createMcpServer(userId: string) {
         const result = await viewCart(userId);
         return structuredResult(result as unknown as Record<string, unknown>);
       } catch (error) {
+        if (
+          error instanceof Error &&
+          error.message === "ACTIVE_CART_NOT_FOUND"
+        ) {
+          return structuredResult({
+            cartId: "",
+            restaurantId: "",
+            restaurantName: "",
+            items: [],
+            itemCount: 0,
+            subtotal: 0,
+          });
+        }
         return {
           isError: true,
           content: [{

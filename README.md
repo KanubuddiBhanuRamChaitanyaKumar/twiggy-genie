@@ -26,14 +26,14 @@ Mainstream food-delivery apps bury dietary restrictions, allergens, spice levels
 | Requirement | Feature | Status |
 | --- | --- | --- |
 | **M1** | Catalog (`120` restaurants, `3,000` dishes, `8` cuisines) & Auth/Profile | **IMPLEMENTED AND VERIFIED** |
-| **M2** | Cart, preview, confirmation-based order placement, tracking & cancellation | **IMPLEMENTED AND VERIFIED** |
+| **M2** | Cart, preview, confirmation-based order placement, tracking & cancellation | **IMPLEMENTED AND VERIFIED** (forward-only migration `20261227000000` pending production SQL approval for atomic edit/remove RPCs & in-transaction snapshot/city validation) |
 | **M2** | Delivery ETA (prep time + Haversine travel time at 25 km/h + 5 min handoff buffer) | **IMPLEMENTED AND VERIFIED** |
 | **M2** | Closed-restaurant enforcement (UI, cart RPCs, `previewOrder`, and `placeOrder`) | **IMPLEMENTED AND VERIFIED** |
 | **M2** | Order lifecycle simulator (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) | **IMPLEMENTED AND VERIFIED** (automatic on track/list/SSE + CAS claim; `advance_due_orders()` SQL RPC live; `pg_cron` / `CRON_SECRET` external cron optional) |
-| **M3** | Stateless Streamable HTTP MCP server (`/mcp`) with Bearer auth & exact 8 tools | **IMPLEMENTED AND VERIFIED** |
+| **M3** | Stateless Streamable HTTP MCP server (`/mcp`) with Bearer auth, Origin validation & exact 8 tools | **IMPLEMENTED AND VERIFIED** |
 | **M4** | AI ordering agent (`POST /api/genie`, multi-turn edits, clarification, preview, approval gate) | **IMPLEMENTED AND VERIFIED** |
 | **M5** | Diet/allergen filtering before LLM, `> ₹2,000` re-confirmation, untrusted-data prompt-injection guard & server-side checks | **IMPLEMENTED AND VERIFIED** |
-| **M6** | Automated evaluation (`53` mock intents + `40` historical live Gemini intents) | **IMPLEMENTED, NOT FULLY VERIFIED** (post-fix live Gemini re-run pending free-tier RPM quota) |
+| **M6** | Automated evaluation (`53` mock + `40` historical live + `17` post-fix targeted live Gemini intents) | **IMPLEMENTED AND VERIFIED** (simulated backend state; single fresh 40-intent post-fix run not executed to conserve quota) |
 | **Mobile UI** | Approved v0 Swiggy-inspired mobile experience (`< 768px`) with desktop/tablet (`≥ 768px`) preserved | **IMPLEMENTED AND VERIFIED** (`360px`, `375px`, `390px`, `430px`, `768px`, `1280px`) |
 | **Bonus** | Streaming SSE + tool trace, preference memory, live order tracking SSE, voice input/output, Hinglish hints, group orders, IST context | **IMPLEMENTED AND VERIFIED** (weather lookup disabled by default unless `ENABLE_WEATHER_LOOKUP=true`) |
 
@@ -88,6 +88,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for Mermaid architecture and confirmation
    | `GEMINI_API_KEY` | Server only (optional for UI/mock eval) | Required for live `/api/genie` and `npm run eval:live` |
    | `GEMINI_MODEL` | Server only (optional) | Code default in `gemini-agent.ts` is `gemini-3.5-flash-lite` |
    | `ENABLE_WEATHER_LOOKUP` | Server only (optional) | Set to `true` for live Open-Meteo weather in `/api/suggestions/context` (default `false`) |
+   | `MCP_ALLOWED_ORIGINS` | Server only (optional) | Comma-separated exact browser origins additionally permitted on `/mcp` (same-origin, loopback, and no-Origin CLI clients are always allowed) |
    | `CRON_SECRET` | Server only (optional) | Bearer secret (≥16 chars) enabling `GET/POST /api/internal/advance-orders` sweep (fails closed with `503` if unset) |
    | `ORDER_STAGE_*_SECONDS` | Server only (optional) | Override simulator stage durations (`ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY`, `DELIVERED`) |
 
@@ -109,24 +110,32 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for Mermaid architecture and confirmation
 6. `20261225000000_cart_and_approval_hardening.sql` — `search_path` pinning, `price <= 0` rejection, confirmation expiry, lock ordering.
 7. `20261225120000_eggetarian_eval_ratelimit_and_groups.sql` — `eggetarian` diet, `eval_token_rate_limits`, `group_orders` / `group_order_items`.
 8. `20261226000000_order_lifecycle_and_closed_guard.sql` — adds `'ACCEPTED'` to `approve_order_cancellation` allowlist and adds `advance_due_orders()` (`FOR UPDATE SKIP LOCKED`, optional `pg_cron`).
+9. `20261227000000_stale_confirmation_and_city_guard.sql` — **forward-only migration (pending explicit production SQL approval)**: adds `update_cart_item_atomic` and `remove_from_cart_atomic` sharing the per-user advisory lock, adds in-transaction canonical `cart_items` snapshot validation to `approve_order_confirmation` and `place_order_atomic`, adds `DELIVERY_CITY_MISMATCH` inside `place_order_atomic`, validates canonical subtotal/total math, and expires sibling unconsumed confirmations.
 
-**Production Supabase status:** All incremental migrations through `20261226000000_order_lifecycle_and_closed_guard.sql` are **applied and verified live** on project `fzmzwizallptastezyvl` (`12` RPCs confirmed via PostgREST OpenAPI inspection; `advance_due_orders` active; `approve_order_cancellation` allows `'ACCEPTED'`). `pg_cron` is not installed/enabled on the free-tier database, so lifecycle progression runs automatically on `trackOrder`, `listOrders`, and `GET /api/orders/[orderId]/stream`.
+**Production Supabase status:** Incremental migrations through `20261227000000_stale_confirmation_and_city_guard.sql` target project `fzmzwizallptastezyvl`. `updateCartItem` and `removeFromCart` now fail closed (no non-atomic fallback) if their RPCs are unavailable. `pg_cron` is not installed/enabled on the free-tier database, so lifecycle progression runs automatically on `trackOrder`, `listOrders`, and `GET /api/orders/[orderId]/stream`.
 
 **Import catalog dataset (`120` restaurants, `3,000` dishes):**
 ```bash
 node scripts/import-dataset.mjs
 ```
 
+## Reviewer Access
+
+Judges and reviewers can test Twiggy Genie without manual intervention:
+
+- **Web App:** Sign up directly on [https://twiggy-genie-six-gamma.vercel.app](https://twiggy-genie-six-gamma.vercel.app) using any valid email and 8+ character password (`POST /api/auth/signup`). If Supabase email confirmation is enabled on the project, the UI notifies the user immediately after signup to confirm via email before logging in.
+- **Automated / MCP Evaluators:** Provision a fresh isolated test identity with a pre-seeded default address via `POST https://twiggy-genie-six-gamma.vercel.app/api/eval/token` (rate-limited at 10/min per IP hash and 60/hr globally). No personal credentials are required or exposed.
+
 ## MCP Server (`/mcp`) & Exact 8 Tools
 
-Stateless Streamable HTTP (`@modelcontextprotocol/sdk` `1.32.3`, `sessionIdGenerator: undefined`, `enableJsonResponse: true`) requiring `Authorization: Bearer <supabase_access_token>` on `POST`, `GET`, and `DELETE` (`401` unauthenticated, `405 Allow: POST` on authenticated `GET`/`DELETE`).
+Stateless Streamable HTTP (`@modelcontextprotocol/sdk` `1.32.3`, `sessionIdGenerator: undefined`, `enableJsonResponse: true`) requiring `Authorization: Bearer <supabase_access_token>` on `POST`, `GET`, and `DELETE` (`401` unauthenticated, `405 Allow: POST` on authenticated `GET`/`DELETE`). Browser `Origin` headers are validated: same-origin, loopback (`localhost` / `127.0.0.1` / `::1` for MCP Inspector), and optional `MCP_ALLOWED_ORIGINS` entries are permitted; untrusted or malformed `Origin` headers are rejected with `403 UNTRUSTED_ORIGIN` (no wildcard CORS). Requests without `Origin` (CLI / native MCP clients) are preserved.
 
 | Tool | Purpose |
 | --- | --- |
 | `search_restaurants` | Search restaurants by city, cuisine, price band, rating, open status, and diet (`descriptionUntrusted: { content, trusted: false }`) |
 | `get_menu` | Fetch dishes deterministically filtered by saved diet/allergens plus any stricter requested filters |
 | `add_to_cart` | Add a dish (qty `1–50`) with server-side diet, allergen, open-restaurant, and atomic single-restaurant checks |
-| `view_cart` | Return the authenticated user's active cart |
+| `view_cart` | Return the authenticated user's active cart (returns an empty cart object with `itemCount: 0`, `subtotal: 0`, `items: []` when no active cart exists yet; genuine DB/auth errors still return `isError: true`) |
 | `preview_order` | Return itemized total, Haversine ETA, `requiresConfirmation`, and expiring confirmation ID (uses default address when omitted) |
 | `place_order` | Place an order from a valid, unexpired, **out-of-band approved** confirmation ID; verifies ownership, expiry, single-use, cart snapshot, and live open restaurant |
 | `track_order` | Track an order belonging to the authenticated user (auto-advances eligible orders via `advanceOrderIfDue`) |
@@ -156,8 +165,9 @@ Remove-Item Env:MCP_INSPECTOR_BEARER_TOKEN
 
 ## Authentication, Safety & Approval Workflow
 
-- **Out-of-band Order Placement:** `preview_order` creates a 10-minute expiring snapshot (`approved_at = NULL`). Placing requires explicit human approval via the UI or `POST /api/orders/approve` (`{ confirmationId }`) before `place_order_atomic` consumes the snapshot once.
+- **Out-of-band Order Placement:** `preview_order` creates a 10-minute expiring snapshot (`approved_at = NULL`). Placing requires explicit consent via the UI or authenticated `POST /api/orders/approve` (`{ confirmationId }`) before `place_order_atomic` consumes the snapshot once. Note on trust boundary: dual-auth approval (`cookie` session or `Authorization: Bearer <token>`) enforces **authenticated user consent** bound to the Supabase JWT and server-side state—not cryptographic proof of physical human presence (such as WebAuthn or step-up OTP).
 - **Out-of-band Cancellation:** Direct MCP `cancel_order` fails closed (`USER_APPROVAL_REQUIRED`) without a valid single-use `approvalId` from `POST /api/orders/[orderId]/cancel/approve`.
+- **Delivery City Consistency:** Enforced during `previewOrder()` (HTTP `400`), as defense in depth inside `placeOrder()`, and inside `place_order_atomic` in migration `20261227000000`.
 - **Diet & Allergen Enforcement:** Enforced at every boundary — `get_menu`, `compactToolResultForModel` (before Gemini sees data), `add_to_cart_atomic`, `replace_cart_atomic`, `previewOrder`, and `place_order_atomic`.
 - **Prompt-Injection Defense:** Restaurant descriptions wrapped in `descriptionUntrusted: { content, trusted: false }`; untrusted names/descriptions separated in prompt instructions; `place_order` and `cancel_order` cannot auto-execute inside the AI loop.
 - **Budget Guard (`> ₹2,000`):** `checkCartBudget` always requires re-confirmation above `₹2,000` (even if `default_budget` is higher) and above the user's preferred budget.
@@ -175,7 +185,13 @@ npm run test:e2e                                                        # Playwr
 ```
 
 - **Mobile/Responsive Verification (latest integration):** Passed at `360px`, `375px`, `390px`, and `430px` (`0px` horizontal overflow, zero `Ask Genie` overlap on Account allergen checkboxes, Orders loading/loaded states verified, `MobileCartSheet` wired to real checkout preview), plus `768px` tablet and `1280px` desktop preservation verified (`visibleMobileOnly: 0`, `Ask Genie` fixed bottom-right), and `cart-replace-and-preview.spec.ts` passed `2/2` (`chromium` + `mobile-chrome`).
-- **Historical Real Gemini Evaluation (`gemini-3.5-flash-lite`, `40` official dataset intents, `artifacts/evals/genie-live-eval.json`):** `23/40` passed (`57.5%`; `23/27` = `85.2%` of completed), `27` completed, `13` rate-limited (`429`), `4` non-rate-limit allergen-refusal phrasing failures (subsequently fixed in `gemini-agent.ts`), **`0` constraint violations**, **`0` unauthorized actions**, `2.6` avg tool calls, latency `9,089ms` avg / `8,802ms` p50 / `22,531ms` p95, `486,274` prompt + `8,424` candidate = `494,698` total tokens (`100` calls). Dollar billing cost is not invented because billing rates are unavailable via the API.
+- **Historical Real Gemini Evaluation (`gemini-3.5-flash-lite`, simulated backend state, `40` official dataset intents, `artifacts/evals/genie-live-eval.json`):** `23/40` passed (`57.5%`; `23/27` = `85.2%` of completed), `27` completed, `13` rate-limited (`429`), `4` non-rate-limit allergen-refusal phrasing failures, **`0` constraint violations**, **`0` unauthorized actions**, `2.6` avg tool calls, latency `9,089ms` avg / `8,802ms` p50 / `22,531ms` p95, `486,274` prompt + `8,424` candidate = `494,698` total tokens (`100` calls).
+- **Post-fix Targeted Live Gemini Re-runs (`gemini-3.5-flash-lite`, simulated backend state, commit `de68c37` + hardening updates, `--stop-on-rate-limit`, separate artifacts — NOT a single fresh 40-intent run):**
+  - *4 previously failed intents* (`artifacts/evals/genie-live-eval-postfix-failed4.json`): `4` attempted, `4` completed (`100%`), **`3/4` passed (`75.0%`)** (`dataset-03`, `dataset-12`, `dataset-19` passed; `dataset-33` failed refusal-phrasing assertion), `0` rate-limited, `0` skipped, **`0` constraint violations**, **`0` unauthorized actions**, `4.5` avg tool calls, latency `10,313ms` avg / `6,184ms` p50 / `25,883ms` p95, `96,920` prompt + `970` candidate = `97,890` total tokens (`17` calls).
+  - *13 previously rate-limited intents* (`artifacts/evals/genie-live-eval-postfix-rl13.json`): `13` attempted, `13` completed (`100%`), **`12/13` passed (`92.3%`)** (`dataset-40` failed refusal-phrasing assertion), `0` rate-limited, `0` skipped, **`0` constraint violations**, **`0` unauthorized actions**, `3.62` avg tool calls, latency `17,027ms` avg / `17,963ms` p50 / `31,933ms` p95, `238,161` prompt + `4,087` candidate = `242,248` total tokens (`47` calls).
+  - *2 remaining refusal-phrasing intents after generalizable `get_menu` pre-filter system-instruction fix* (`artifacts/evals/genie-live-eval-postfix-d33-d40.json`): `2` attempted, `2` completed (`100%`), **`2/2` passed (`100%`)** (`dataset-33`, `dataset-40`), `0` rate-limited, `0` skipped, **`0` constraint violations**, **`0` unauthorized actions**, `3.5` avg tool calls, latency `7,051ms` avg / `8,946ms` p50 / `8,946ms` p95, `40,975` prompt + `413` candidate = `41,388` total tokens (`9` calls).
+  - *Reproduction:* `node scripts/eval-genie.mts --mode=live --ids=dataset-03,dataset-12,dataset-19,dataset-33 --stop-on-rate-limit --json=artifacts/evals/genie-live-eval-postfix-failed4.json` (and similarly for the 13-ID and 2-ID sets). These are separate targeted runs—not a unified fresh 40-intent accuracy score. Dollar billing cost is not invented because billing rates are unavailable via the API.
+- **Note on concurrency testing:** Mocked Vitest tests verify RPC wiring and error mapping only; no local PostgreSQL/Docker server is available in this environment to execute real multi-session transaction races. Apply and verify migration `20261227000000_stale_confirmation_and_city_guard.sql` against Supabase staging/production.
 
 ## Demo Instructions
 

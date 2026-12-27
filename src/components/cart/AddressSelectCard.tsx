@@ -1,13 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { Check, MapPin } from "lucide-react";
+import { AlertTriangle, Check, MapPin } from "lucide-react";
 import { Badge, Button, Dialog, cn } from "@/components/ui";
 import type { Address } from "@/types/checkout";
 
 export interface AddressSelectCardProps {
   addresses: Address[];
   selectedAddressId: string;
+  restaurantCity?: string | null;
+  cityMismatch?: boolean;
   onSelectAddress: (addressId: string) => void;
   onManageAddresses: () => void;
 }
@@ -15,6 +17,8 @@ export interface AddressSelectCardProps {
 export function AddressSelectCard({
   addresses,
   selectedAddressId,
+  restaurantCity,
+  cityMismatch = false,
   onSelectAddress,
   onManageAddresses,
 }: AddressSelectCardProps) {
@@ -29,43 +33,41 @@ export function AddressSelectCard({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-heading text-lg font-bold text-charcoal">
+        <h2 className="font-heading text-base font-bold text-charcoal md:text-lg">
           Delivery address
         </h2>
-        {addresses.length > 1 ? (
+        {addresses.length > 0 ? (
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setPickerOpen(true)}
+            onClick={() =>
+              addresses.length > 1 ? setPickerOpen(true) : onManageAddresses()
+            }
           >
-            Change address
-          </Button>
-        ) : addresses.length === 1 ? (
-          <Button variant="outline" size="sm" onClick={onManageAddresses}>
-            Manage addresses
+            {addresses.length > 1 ? "Change address" : "Manage address"}
           </Button>
         ) : null}
       </div>
 
       {!selectedAddress ? (
-        <div className="rounded-[16px] border border-warning-border bg-warning-bg p-5">
+        <div className="rounded-[14px] border border-warning-border bg-warning-bg p-4 md:rounded-[16px] md:p-5">
           <div className="flex items-start gap-3">
             <MapPin
               className="mt-0.5 h-5 w-5 shrink-0 text-warning-fg"
               aria-hidden="true"
             />
             <div className="min-w-0 flex-1">
-              <p className="font-heading text-base font-bold text-charcoal">
+              <p className="font-heading text-sm font-bold text-charcoal md:text-base">
                 No delivery address selected
               </p>
-              <p className="mt-1 text-sm text-secondary">
-                Add a saved delivery address in your Account before reviewing
-                your order preview.
+              <p className="mt-1 text-xs leading-relaxed text-secondary md:text-sm">
+                Add a saved delivery address in your Account before verifying
+                your order.
               </p>
               <Button
                 variant="primary"
                 size="sm"
-                className="mt-4"
+                className="mt-3"
                 onClick={onManageAddresses}
               >
                 Add address
@@ -74,36 +76,78 @@ export function AddressSelectCard({
           </div>
         </div>
       ) : (
-        <div className="rounded-[16px] border border-forest bg-success-bg p-4">
+        <div
+          className={cn(
+            "rounded-[14px] border p-3.5 md:rounded-[16px] md:p-4",
+            cityMismatch
+              ? "border-danger-border bg-danger-bg/60"
+              : "border-forest bg-success-bg"
+          )}
+        >
           <div className="flex items-start justify-between gap-3">
-            <div className="flex min-w-0 items-start gap-3">
+            <div className="flex min-w-0 items-start gap-2.5 md:gap-3">
               <MapPin
-                className="mt-0.5 h-4 w-4 shrink-0 text-forest"
+                className={cn(
+                  "mt-0.5 h-4 w-4 shrink-0",
+                  cityMismatch ? "text-danger-fg" : "text-forest"
+                )}
                 aria-hidden="true"
               />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="font-heading text-base font-bold text-charcoal">
+                  <p className="font-heading text-sm font-bold text-charcoal md:text-base">
                     {selectedAddress.label || "Saved address"}
                   </p>
                   {selectedAddress.is_default ? (
                     <Badge tone="lime">Default</Badge>
                   ) : null}
                 </div>
-                <p className="mt-1 text-sm leading-relaxed text-secondary">
+                <p className="mt-0.5 text-xs leading-relaxed text-secondary md:mt-1 md:text-sm">
                   {selectedAddress.address_line}, {selectedAddress.city},{" "}
                   {selectedAddress.state} - {selectedAddress.postal_code}
                 </p>
               </div>
             </div>
 
-            <span
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-forest text-lime"
-              aria-hidden="true"
-            >
-              <Check className="h-4 w-4" />
-            </span>
+            {cityMismatch ? (
+              <span
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-danger-fg text-canvas md:h-7 md:w-7"
+                aria-hidden="true"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+              </span>
+            ) : (
+              <span
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-forest text-lime md:h-7 md:w-7"
+                aria-hidden="true"
+              >
+                <Check className="h-3.5 w-3.5 md:h-4 md:w-4" />
+              </span>
+            )}
           </div>
+
+          {cityMismatch && restaurantCity ? (
+            <div
+              role="alert"
+              className="mt-3 flex items-start gap-2 rounded-[10px] border border-danger-border bg-surface/90 p-2.5 text-xs leading-relaxed text-danger-fg"
+            >
+              <AlertTriangle
+                className="mt-0.5 h-4 w-4 shrink-0"
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <p className="font-semibold">
+                  Delivery city doesn&apos;t match this restaurant
+                </p>
+                <p className="mt-0.5">
+                  This restaurant is in <strong>{restaurantCity}</strong>, but
+                  your selected address is in{" "}
+                  <strong>{selectedAddress.city}</strong>. Select a{" "}
+                  {restaurantCity} address to continue checkout.
+                </p>
+              </div>
+            </div>
+          ) : null}
         </div>
       )}
 

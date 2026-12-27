@@ -1,34 +1,19 @@
 ﻿"use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Check,
-  MapPin,
-  Plus,
-  ShieldCheck,
-  Trash2,
-} from "lucide-react";
+import { AccountView } from "@/components/account";
 import { AuthScreen } from "@/components/auth/AuthScreen";
 import { CartView, MobileCartSheet, ReplaceCartDialog } from "@/components/cart";
 import { DiscoverView } from "@/components/discover";
 import { GenieDrawer } from "@/components/genie";
 import { MenuView } from "@/components/menu";
-import { OrdersView } from "@/components/orders";
+import { OrdersView, type OrderHistoryItem } from "@/components/orders";
 import {
   AppLoadingScreen,
   AppShell,
   type AppTab,
 } from "@/components/layout";
-import {
-  Badge,
-  Button,
-  Card,
-  EmptyState,
-  Input,
-  Select,
-  Toast,
-  cn,
-} from "@/components/ui";
+import { Toast } from "@/components/ui";
 import {
   MAX_DISH_QUANTITY,
   enqueueCartMutation,
@@ -235,6 +220,7 @@ export default function Home() {
     currentItemCount: number;
   } | null>(null);
 
+  const [profileFullName, setProfileFullName] = useState("");
   const [profileDiet, setProfileDiet] = useState("any");
   const [profileAllergens, setProfileAllergens] = useState<string[]>([]);
   const [budget, setBudget] = useState("2000");
@@ -252,10 +238,14 @@ export default function Home() {
   const [longitude, setLongitude] = useState("77.5946");
 
   const [preview, setPreview] = useState<OrderPreview | null>(null);
+  const [cartReviewOpen, setCartReviewOpen] = useState(false);
   const [cartLoading, setCartLoading] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [placingOrder, setPlacingOrder] = useState(false);
   const [confirmOrderDialogOpen, setConfirmOrderDialogOpen] = useState(false);
+  const [orders, setOrders] = useState<OrderHistoryItem[]>([]);
+  const [reorderingOrderId, setReorderingOrderId] = useState<string | null>(null);
+  const [ordersFocusDetailsToken, setOrdersFocusDetailsToken] = useState(0);
   const [activeOrder, setActiveOrder] = useState<{
     orderId: string;
     status: string;
@@ -397,9 +387,11 @@ export default function Home() {
     async (preferredActiveOrder?: { orderId: string; status: string }) => {
       try {
         const data = await api<{
-          orders: Array<{ id: string; status: string }>;
+          orders: OrderHistoryItem[];
         }>("/api/orders");
 
+        const loadedOrders = data.orders || [];
+        setOrders(loadedOrders);
         setOrdersError("");
         setTrackingError("");
 
@@ -408,16 +400,20 @@ export default function Home() {
           return;
         }
 
-        const latestOrder = data.orders?.[0];
+        const latestOrder = loadedOrders[0];
 
-        setActiveOrder(
-          latestOrder
+        setActiveOrder((current) => {
+          if (current) {
+            const match = loadedOrders.find((o) => o.id === current.orderId);
+            if (match) return { orderId: match.id, status: match.status };
+          }
+          return latestOrder
             ? { orderId: latestOrder.id, status: latestOrder.status }
-            : null
-        );
-        setTracking(null);
+            : null;
+        });
       } catch (err) {
         if (isExpectedErrorCode(err, "AUTHENTICATION_REQUIRED")) {
+          setOrders([]);
           setActiveOrder(null);
           setTracking(null);
           setOrdersError("");
@@ -446,6 +442,7 @@ export default function Home() {
     const currentProfile = profileResult.profile;
 
     if (currentProfile) {
+      setProfileFullName(currentProfile.full_name || "");
       setProfileDiet(currentProfile.diet || "any");
       setProfileAllergens(currentProfile.allergens || []);
       setBudget(
@@ -625,6 +622,7 @@ export default function Home() {
       setPendingDishIds(new Set());
       setIsCartSyncing(false);
       setReplaceTarget(null);
+      setProfileFullName("");
       setProfileDiet("any");
       setProfileAllergens([]);
       setBudget("2000");
@@ -632,7 +630,11 @@ export default function Home() {
       setAddresses([]);
       setSelectedAddressId("");
       setPreview(null);
+      setCartReviewOpen(false);
       setConfirmOrderDialogOpen(false);
+      setOrders([]);
+      setReorderingOrderId(null);
+      setOrdersFocusDetailsToken(0);
       setActiveOrder(null);
       setOrdersError("");
       setTracking(null);
@@ -1161,7 +1163,9 @@ export default function Home() {
       setTracking(null);
       setActiveOrder(result.order);
       setPreview(null);
+      setCartReviewOpen(false);
       await Promise.all([loadCart(), loadOrders(result.order)]);
+      setOrdersFocusDetailsToken((n) => n + 1);
       setActiveTab("orders");
       setNotice("Order placed successfully!");
     } catch (err) {
@@ -1173,7 +1177,7 @@ export default function Home() {
     }
   }
 
-  async function trackOrder(orderId: string) {
+  const trackOrder = useCallback(async (orderId: string) => {
     setBusy(true);
     setTrackingLoading(true);
     setTrackingError("");
@@ -1188,6 +1192,114 @@ export default function Home() {
     } finally {
       setTrackingLoading(false);
       setBusy(false);
+    }
+  }, []);
+
+  async function handleReorderOrder(order: OrderHistoryItem) {
+    if (reorderingOrderId) return;
+    if (order.restaurant_is_open === false) {
+      setError("This restaurant is currently closed and cannot accept new orders.");
+      return;
+    }
+    const orderItems = order.items ?? [];
+    if (orderItems.length === 0) {
+      setError("No items were found for this order to reorder.");
+      return;
+    }
+
+    setReorderingOrderId(order.id);
+    setError("");
+    setNotice("");
+
+    try {
+      const params = new URLSearchParams();
+      if (profileDiet !== "any") params.set("diet", profileDiet);
+      profileAllergens.forEach((allergen) =>
+        params.append("allergen", allergen)
+      );
+      const suffix = params.toString() ? `?${params.toString()}` : "";
+      const menuResult = await api<{ restaurant: Restaurant; dishes: Dish[] }>(
+        `/api/restaurants/${order.restaurant_id}/menu${suffix}`
+      );
+
+      if (!menuResult.restaurant.is_open) {
+        setError(
+          `${menuResult.restaurant.name} is currently closed and cannot accept new orders.`
+        );
+        return;
+      }
+
+      const dishById = new Map(menuResult.dishes.map((d) => [d.id, d]));
+      const available: { dish: Dish; quantity: number }[] = [];
+      let skipped = 0;
+
+      for (const item of orderItems) {
+        const match = dishById.get(item.dish_id);
+        if (match) {
+          available.push({
+            dish: match,
+            quantity: Math.max(1, Math.min(MAX_DISH_QUANTITY, item.quantity)),
+          });
+        } else {
+          skipped++;
+        }
+      }
+
+      if (available.length === 0) {
+        setError(
+          "None of the items from this order are currently available or match your dietary and allergen settings."
+        );
+        return;
+      }
+
+      const currentCart = confirmedCartRef.current;
+      const hasOtherRestaurantCart = Boolean(
+        currentCart &&
+          currentCart.items.length > 0 &&
+          currentCart.restaurantId !== order.restaurant_id
+      );
+
+      if (hasOtherRestaurantCart && currentCart) {
+        // Reuse existing confirmation dialog before replacing another restaurant's cart.
+        setReplaceTarget({
+          dish: available[0].dish,
+          quantity: available[0].quantity,
+          targetRestaurant: menuResult.restaurant,
+          currentRestaurantName: currentCart.restaurantName,
+          currentItemCount: currentCart.itemCount,
+        });
+        setNotice(
+          available.length > 1
+            ? "Confirm replacing your cart to add the first available item; you can add the rest from the menu."
+            : "Confirm replacing your cart to reorder from this restaurant."
+        );
+        return;
+      }
+
+      for (const entry of available) {
+        await api<{ cart?: Cart }>("/api/cart", {
+          method: "POST",
+          body: JSON.stringify({
+            dishId: entry.dish.id,
+            quantity: entry.quantity,
+          }),
+        });
+      }
+
+      setPreview(null);
+      setCartReviewOpen(false);
+      setConfirmOrderDialogOpen(false);
+      await loadCart();
+      setActiveTab("cart");
+      setNotice(
+        skipped > 0
+          ? `Added ${available.length} available item${available.length === 1 ? "" : "s"} to your cart. ${skipped} item${skipped === 1 ? " was" : "s were"} skipped because of availability or your safety preferences.`
+          : `Added ${available.length} item${available.length === 1 ? "" : "s"} from ${menuResult.restaurant.name} to your cart.`
+      );
+    } catch (err) {
+      setError(formatUserError(err, "Could not reorder this order. Please try again."));
+    } finally {
+      setReorderingOrderId(null);
     }
   }
 
@@ -1208,9 +1320,37 @@ export default function Home() {
     );
   });
 
+  const selectedAddress =
+    addresses.find((address) => address.id === selectedAddressId) ??
+    addresses.find((address) => address.is_default) ??
+    addresses[0] ??
+    null;
+
+  const cartRestaurantCity =
+    cart?.restaurantCity ||
+    (cart?.restaurantId
+      ? restaurants.find((item) => item.id === cart.restaurantId)?.city
+      : undefined) ||
+    "";
+
+  const cityMismatch = Boolean(
+    cart &&
+      cart.items.length > 0 &&
+      cartRestaurantCity.trim() &&
+      selectedAddress?.city?.trim() &&
+      cartRestaurantCity.trim().toLowerCase() !==
+        selectedAddress.city.trim().toLowerCase()
+  );
+
   function handleNavigate(tab: AppTab) {
     setActiveTab(tab);
     setSelectedRestaurant(null);
+    if (tab !== "cart") {
+      setCartReviewOpen(false);
+    }
+    if (tab !== "orders") {
+      setOrdersFocusDetailsToken(0);
+    }
   }
 
   if (loading) {
@@ -1364,6 +1504,9 @@ export default function Home() {
             isCartSyncing={isCartSyncing}
             addresses={addresses}
             selectedAddressId={selectedAddressId}
+            restaurantCity={cartRestaurantCity || null}
+            cityMismatch={cityMismatch}
+            reviewStepOpen={cartReviewOpen}
             preview={preview}
             isCreatingPreview={previewLoading}
             isPlacingOrder={placingOrder}
@@ -1378,6 +1521,7 @@ export default function Home() {
               const matchingRestaurant = restaurants.find(
                 (item) => item.id === restaurantId
               );
+              setCartReviewOpen(false);
               setActiveTab("discover");
               if (matchingRestaurant) {
                 void openMenu(matchingRestaurant);
@@ -1399,12 +1543,27 @@ export default function Home() {
             onManageAddresses={() => {
               handleNavigate("profile");
             }}
+            onOpenReview={() => {
+              if (cityMismatch) {
+                setError(
+                  `This restaurant is in ${cartRestaurantCity}, but your selected address is in ${selectedAddress?.city}. Choose a matching address first.`
+                );
+                return;
+              }
+              setPreview(null);
+              setConfirmOrderDialogOpen(false);
+              setCartReviewOpen(true);
+            }}
+            onBackFromReview={() => {
+              setCartReviewOpen(false);
+            }}
             onCreatePreview={() => {
               void createOrderPreview();
             }}
             onBackFromPreview={() => {
               setConfirmOrderDialogOpen(false);
               setPreview(null);
+              setCartReviewOpen(true);
             }}
             onOpenConfirmDialog={() => {
               setConfirmOrderDialogOpen(true);
@@ -1421,335 +1580,78 @@ export default function Home() {
         )}
 
         {activeTab === "profile" && (
-          <section aria-labelledby="profile-page-heading">
-            <div className="mb-6">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-forest">
-                Your account
-              </p>
-              <h1
-                id="profile-page-heading"
-                className="mt-1.5 font-heading text-3xl font-bold tracking-tight text-charcoal sm:text-4xl"
-              >
-                Profile &amp; preferences
-              </h1>
-              <p className="mt-2 text-sm text-secondary">
-                Help Twiggy Genie make safer food recommendations.
-              </p>
-            </div>
-
-            <div className="grid items-start gap-6 lg:grid-cols-2">
-              <Card padding="lg" className="rounded-[24px] shadow-card">
-                <form onSubmit={saveProfile} className="space-y-5">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <ShieldCheck
-                        className="h-5 w-5 text-forest"
-                        aria-hidden="true"
-                      />
-                      <h2 className="font-heading text-xl font-bold text-charcoal">
-                        Food preferences
-                      </h2>
-                    </div>
-                    <p className="mt-1 text-sm text-secondary">
-                      These preferences are used by the backend safety checks.
-                    </p>
-                  </div>
-
-                  <Select
-                    label="Dietary preference"
-                    value={profileDiet}
-                    onChange={(e) => setProfileDiet(e.target.value)}
-                    options={[
-                      { value: "any", label: "No restriction" },
-                      { value: "veg", label: "Vegetarian" },
-                      { value: "eggetarian", label: "Eggetarian" },
-                      { value: "nonveg", label: "Non-vegetarian" },
-                      { value: "jain", label: "Jain" },
-                    ]}
-                  />
-
-                  <fieldset>
-                    <legend className="mb-2.5 text-sm font-semibold text-charcoal">
-                      Allergens to avoid
-                    </legend>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      {ALLERGENS.map((allergen) => {
-                        const checked = profileAllergens.includes(allergen);
-                        return (
-                          <label
-                            key={allergen}
-                            className={cn(
-                              "flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[12px] border px-3 py-2.5 text-sm font-medium transition-colors",
-                              checked
-                                ? "border-forest bg-success-bg text-forest"
-                                : "border-border-subtle bg-subtle text-charcoal hover:border-forest/30"
-                            )}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleAllergen(allergen)}
-                              className="h-4 w-4 shrink-0 accent-forest"
-                            />
-                            <span className="capitalize">
-                              {allergen.replace("_", " ")}
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </fieldset>
-
-                  <Input
-                    label="Default food budget (₹)"
-                    type="number"
-                    min="0"
-                    value={budget}
-                    onChange={(e) => setBudget(e.target.value)}
-                    placeholder="e.g. 500"
-                  />
-
-                  <Select
-                    label="Preferred city"
-                    value={profileCity}
-                    onChange={(e) => setProfileCity(e.target.value)}
-                    options={CITIES.map((item) => ({
-                      value: item,
-                      label: item,
-                    }))}
-                  />
-
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    fullWidth
-                    isLoading={busy}
-                  >
-                    {busy ? "Saving..." : "Save preferences"}
-                  </Button>
-                </form>
-              </Card>
-
-              <Card padding="lg" className="rounded-[24px] shadow-card">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <MapPin
-                        className="h-5 w-5 text-forest"
-                        aria-hidden="true"
-                      />
-                      <h2 className="font-heading text-xl font-bold text-charcoal">
-                        Delivery addresses
-                      </h2>
-                    </div>
-                    <p className="mt-1 text-sm text-secondary">
-                      Choose where your order should arrive.
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setShowAddressForm(!showAddressForm)}
-                    leadingIcon={
-                      showAddressForm ? undefined : <Plus className="h-4 w-4" />
-                    }
-                  >
-                    {showAddressForm ? "Close" : "Add address"}
-                  </Button>
-                </div>
-
-                {addresses.length === 0 ? (
-                  <div className="mt-5">
-                    <EmptyState
-                      icon={<MapPin className="h-5 w-5" />}
-                      title="No saved addresses"
-                      description="Add a delivery address before checkout."
-                    />
-                  </div>
-                ) : (
-                  <div className="mt-5 space-y-3">
-                    {addresses.map((address) => {
-                      const isSelected = selectedAddressId === address.id;
-                      return (
-                        <div
-                          key={address.id}
-                          className={cn(
-                            "rounded-[16px] border p-4 transition-colors",
-                            isSelected
-                              ? "border-forest bg-success-bg"
-                              : "border-border-subtle bg-surface hover:border-forest/30"
-                          )}
-                        >
-                          <label className="flex cursor-pointer gap-3">
-                            <input
-                              type="radio"
-                              name="deliveryAddress"
-                              checked={isSelected}
-                              onChange={() => setSelectedAddressId(address.id)}
-                              className="mt-1 h-4 w-4 shrink-0 accent-forest"
-                            />
-                            <span className="min-w-0 flex-1">
-                              <span className="flex flex-wrap items-center gap-2">
-                                <span className="font-heading text-sm font-bold text-charcoal">
-                                  {address.label || "Address"}
-                                </span>
-                                {address.is_default ? (
-                                  <Badge tone="success">DEFAULT</Badge>
-                                ) : null}
-                                {isSelected ? (
-                                  <Check
-                                    className="ml-auto h-4 w-4 shrink-0 text-forest"
-                                    aria-hidden="true"
-                                  />
-                                ) : null}
-                              </span>
-                              <span className="mt-1 block break-words text-sm leading-5 text-secondary">
-                                {address.address_line}, {address.city},{" "}
-                                {address.state} - {address.postal_code}
-                              </span>
-                            </span>
-                          </label>
-                          <div className="mt-3 flex justify-end border-t border-border-subtle/70 pt-2.5">
-                            <button
-                              type="button"
-                              className="inline-flex min-h-9 items-center gap-1.5 rounded-[8px] px-2 text-xs font-semibold text-danger-fg transition-colors hover:bg-danger-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger disabled:cursor-not-allowed disabled:opacity-60"
-                              onClick={() => deleteAddress(address.id)}
-                              disabled={busy}
-                            >
-                              <Trash2
-                                className="h-3.5 w-3.5"
-                                aria-hidden="true"
-                              />
-                              Remove address
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {showAddressForm && (
-                  <form
-                    onSubmit={createAddress}
-                    className="mt-6 space-y-3.5 border-t border-border-subtle pt-5"
-                  >
-                    <h3 className="font-heading text-base font-bold text-charcoal">
-                      Add a delivery address
-                    </h3>
-
-                    <Input
-                      label="Label"
-                      value={addressLabel}
-                      onChange={(e) => setAddressLabel(e.target.value)}
-                      placeholder="Label (Home / Work)"
-                    />
-
-                    <div>
-                      <label
-                        htmlFor="address-line-input"
-                        className="mb-1.5 block text-sm font-semibold text-charcoal"
-                      >
-                        Street address
-                      </label>
-                      <textarea
-                        id="address-line-input"
-                        className="field min-h-20"
-                        value={addressLine}
-                        onChange={(e) => setAddressLine(e.target.value)}
-                        placeholder="House number, street, area"
-                        required
-                        minLength={5}
-                      />
-                    </div>
-
-                    <Select
-                      label="City"
-                      value={addressCity}
-                      onChange={(e) => {
-                        const nextCity = e.target.value;
-                        setAddressCity(nextCity);
-                        const coords = CITY_DEFAULT_COORDS[nextCity];
-                        if (coords) {
-                          setLatitude(coords.lat);
-                          setLongitude(coords.lng);
-                        }
-                      }}
-                      options={CITIES.map((item) => ({
-                        value: item,
-                        label: item,
-                      }))}
-                    />
-
-                    <Input
-                      label="State"
-                      value={addressState}
-                      onChange={(e) => setAddressState(e.target.value)}
-                      placeholder="State"
-                      required
-                    />
-
-                    <Input
-                      label="PIN code"
-                      value={postalCode}
-                      onChange={(e) => setPostalCode(e.target.value)}
-                      placeholder="6-digit PIN code"
-                      pattern="[0-9]{6}"
-                      required
-                    />
-
-                    <p className="text-xs leading-relaxed text-secondary">
-                      Delivery ETA uses these coordinates. Enter accurate
-                      latitude and longitude for a better estimate.
-                    </p>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <Input
-                        label="Latitude"
-                        type="number"
-                        step="any"
-                        value={latitude}
-                        onChange={(e) => setLatitude(e.target.value)}
-                        placeholder="Latitude"
-                        required
-                      />
-                      <Input
-                        label="Longitude"
-                        type="number"
-                        step="any"
-                        value={longitude}
-                        onChange={(e) => setLongitude(e.target.value)}
-                        placeholder="Longitude"
-                        required
-                      />
-                    </div>
-
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      fullWidth
-                      isLoading={busy}
-                    >
-                      {busy ? "Saving..." : "Save address"}
-                    </Button>
-                  </form>
-                )}
-              </Card>
-            </div>
-          </section>
+          <AccountView
+            userEmail={user.email}
+            fullName={profileFullName}
+            profileDiet={profileDiet}
+            profileAllergens={profileAllergens}
+            budget={budget}
+            profileCity={profileCity}
+            cities={CITIES}
+            allergens={ALLERGENS}
+            addresses={addresses}
+            selectedAddressId={selectedAddressId}
+            showAddressForm={showAddressForm}
+            addressLabel={addressLabel}
+            addressLine={addressLine}
+            addressCity={addressCity}
+            addressState={addressState}
+            postalCode={postalCode}
+            latitude={latitude}
+            longitude={longitude}
+            ordersCount={orders.length}
+            busy={busy}
+            onProfileDietChange={setProfileDiet}
+            onToggleAllergen={toggleAllergen}
+            onBudgetChange={setBudget}
+            onProfileCityChange={setProfileCity}
+            onSaveProfile={saveProfile}
+            onSelectAddress={(addressId) => {
+              setSelectedAddressId(addressId);
+              setPreview(null);
+              setConfirmOrderDialogOpen(false);
+            }}
+            onDeleteAddress={(id) => void deleteAddress(id)}
+            onToggleAddressForm={setShowAddressForm}
+            onAddressLabelChange={setAddressLabel}
+            onAddressLineChange={setAddressLine}
+            onAddressCityChange={(nextCity) => {
+              setAddressCity(nextCity);
+              const coords = CITY_DEFAULT_COORDS[nextCity];
+              if (coords) {
+                setLatitude(coords.lat);
+                setLongitude(coords.lng);
+              }
+            }}
+            onAddressStateChange={setAddressState}
+            onPostalCodeChange={setPostalCode}
+            onLatitudeChange={setLatitude}
+            onLongitudeChange={setLongitude}
+            onCreateAddress={createAddress}
+            onOpenOrders={() => handleNavigate("orders")}
+            onLogout={() => void logout()}
+          />
         )}
 
         {activeTab === "orders" && (
           <OrdersView
+            key={ordersFocusDetailsToken}
+            orders={orders}
             activeOrder={activeOrder}
             tracking={tracking}
             ordersError={ordersError}
             trackingLoading={trackingLoading}
             trackingError={trackingError}
+            reorderingOrderId={reorderingOrderId}
             busy={busy}
+            initialViewMode={ordersFocusDetailsToken > 0 ? "details" : undefined}
             onRefreshOrders={() => void loadOrders()}
+            onSelectOrder={(order) => {
+              setTrackingError("");
+              setActiveOrder(order);
+            }}
             onTrackOrder={(orderId) => void trackOrder(orderId)}
+            onReorderOrder={(order) => void handleReorderOrder(order)}
             onDiscoverRestaurants={() => setActiveTab("discover")}
           />
         )}
@@ -1799,10 +1701,10 @@ export default function Home() {
           }
         }}
         onReviewOrder={() => {
+          setPreview(null);
+          setConfirmOrderDialogOpen(false);
+          setCartReviewOpen(true);
           setActiveTab("cart");
-          if (selectedAddressId && cart && cart.itemCount > 0) {
-            void createOrderPreview();
-          }
         }}
       />
 
@@ -1844,6 +1746,7 @@ export default function Home() {
         }}
         onTrackOrder={async (orderId) => {
           setActiveOrder({ orderId, status: "PLACED" });
+          setOrdersFocusDetailsToken((n) => n + 1);
           setActiveTab("orders");
           await trackOrder(orderId);
         }}

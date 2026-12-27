@@ -10,6 +10,7 @@ import {
 } from "@/lib/domain/cart.service";
 
 import { requireUser } from "@/lib/domain/auth.service";
+import { getRestaurantById } from "@/lib/domain/restaurant.service";
 import { dishIdSchema } from "@/lib/validation/schemas";
 
 const CLIENT_CART_ERROR_PREFIXES = [
@@ -62,10 +63,15 @@ export async function GET() {
   try {
     const user = await requireUser();
     const cart = await viewCart(user.id);
+    const restaurant = cart?.restaurantId
+      ? await getRestaurantById(cart.restaurantId).catch(() => null)
+      : null;
 
     return NextResponse.json({
       success: true,
-      cart,
+      cart: restaurant
+        ? { ...cart, restaurantCity: restaurant.city }
+        : cart,
     });
   } catch (error) {
     const message =

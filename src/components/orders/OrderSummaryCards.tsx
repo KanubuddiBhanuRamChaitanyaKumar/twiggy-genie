@@ -82,6 +82,7 @@ export interface OrderSummaryCardsProps {
   deliveryFee: number;
   totalAmount: number;
   estimatedDelivery: string | null;
+  deliveredAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -92,11 +93,13 @@ export function OrderSummaryCards({
   deliveryFee,
   totalAmount,
   estimatedDelivery,
+  deliveredAt,
   createdAt,
   updatedAt,
 }: OrderSummaryCardsProps) {
   const upperStatus = status.toUpperCase();
   const isCancelled = upperStatus === "CANCELLED";
+  const isDelivered = upperStatus === "DELIVERED";
   const isActive = isActiveOrderStatus(status);
   const stepIndex = getProgressStepIndex(status);
   const statusLabel = formatStatusLabel(status);
@@ -108,7 +111,18 @@ export function OrderSummaryCards({
       ? `Step ${stepIndex + 1} of ${ORDER_PROGRESS_STEPS.length} · Updated ${formatDateTime(updatedAt)}`
       : `Awaiting confirmation · Updated ${formatDateTime(updatedAt)}`;
 
-  const etaValue = isCancelled ? "Cancelled" : formatTime(estimatedDelivery);
+  const thirdLabel = isDelivered
+    ? "Delivered at"
+    : isCancelled
+      ? "Delivery"
+      : "Estimated delivery";
+  const etaValue = isCancelled
+    ? "Cancelled"
+    : isDelivered
+      ? deliveredAt
+        ? formatTime(deliveredAt)
+        : "Completed"
+      : formatTime(estimatedDelivery);
 
   const cards: SummaryCardItem[] = [
     {
@@ -137,14 +151,16 @@ export function OrderSummaryCards({
     },
     {
       id: "eta",
-      label: "Estimated delivery",
+      label: thirdLabel,
       value: etaValue,
       meta: `Placed ${formatDateTime(createdAt)}`,
       icon: Clock,
       tone: "forest",
       badge: isCancelled
         ? { label: "Stopped", kind: "cancelled" }
-        : { label: statusLabel, kind: "status" },
+        : isDelivered
+          ? { label: "Done", kind: "status" }
+          : { label: statusLabel, kind: "status" },
     },
   ];
 

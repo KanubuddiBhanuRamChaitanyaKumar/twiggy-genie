@@ -210,7 +210,7 @@ import {
   type UserPreferenceMemory,
 } from "@/lib/domain/preference-memory.service";
 import { getRestaurantById } from "@/lib/domain/restaurant.service";
-import { assertDishAllowed, type SafetyProfile } from "@/lib/domain/safety.service";
+import { assertDishAllowed, checkCartBudget, type SafetyProfile } from "@/lib/domain/safety.service";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { formatTimeIST } from "@/lib/format";
 import {
@@ -907,6 +907,7 @@ export function compactToolResultForModel(
   safetyProfile?: SafetyProfile | null,
   etaContext?: {
     maxEtaMinutes?: number | null;
+    strictTotalBudget?: number | null;
     deliveryAddress?: EtaDeliveryAddress | null;
     restaurantCoordsById?: Map<string, { latitude: number; longitude: number; city: string }>;
   }
@@ -962,6 +963,13 @@ export function compactToolResultForModel(
   if (name === "get_menu" && Array.isArray(data.dishes)) {
     const safeRawDishes: Array<Record<string, unknown>> = [];
     const excludedNames: string[] = [];
+    let excludedForStrictBudgetCount = 0;
+    const activeStrictBudget =
+      typeof etaContext?.strictTotalBudget === "number" &&
+      Number.isFinite(etaContext.strictTotalBudget) &&
+      etaContext.strictTotalBudget > 0
+        ? etaContext.strictTotalBudget
+        : null;
 
     for (const item of data.dishes) {
       const d = item as Record<string, unknown>;
@@ -989,6 +997,13 @@ export function compactToolResultForModel(
           continue;
         }
       }
+      if (activeStrictBudget !== null) {
+        const deliveryInclusivePrice = Number(d.price ?? 0) + FLAT_DELIVERY_FEE_INR;
+        if (!Number.isFinite(deliveryInclusivePrice) || deliveryInclusivePrice > activeStrictBudget) {
+          excludedForStrictBudgetCount += 1;
+          continue;
+        }
+      }
       safeRawDishes.push(d);
     }
 
@@ -1003,6 +1018,9 @@ export function compactToolResultForModel(
         spice_level: d.spice_level,
         allergens: d.allergens,
         prep_minutes: d.prep_minutes,
+        ...(activeStrictBudget !== null
+          ? { deliveryInclusivePrice: Number(d.price ?? 0) + FLAT_DELIVERY_FEE_INR }
+          : {}),
       };
       if (etaContext?.maxEtaMinutes) {
         const restObj = data.restaurant as { id?: unknown; city?: unknown } | undefined;
@@ -1021,7 +1039,7 @@ export function compactToolResultForModel(
       }
       return baseDish;
     });
-    const excludedCount = data.dishes.length - safeRawDishes.length;
+    const excludedCount = data.dishes.length - safeRawDishes.length - excludedForStrictBudgetCount;
     const maxEtaFiltered =
       etaContext?.maxEtaMinutes
         ? dishes.filter((d) => d.meetsEtaLimit === true)
@@ -1031,6 +1049,21 @@ export function compactToolResultForModel(
       dishes: maxEtaFiltered && maxEtaFiltered.length > 0 ? maxEtaFiltered : dishes,
       total: safeRawDishes.length,
       truncated: safeRawDishes.length > 30,
+      ...(activeStrictBudget !== null
+        ? {
+            budgetFilter: {
+              maxTotalBudget: activeStrictBudget,
+              deliveryFeeInr: FLAT_DELIVERY_FEE_INR,
+              maxDishPriceInr: Math.max(0, activeStrictBudget - FLAT_DELIVERY_FEE_INR),
+              excludedCount: excludedForStrictBudgetCount,
+              matchingCount: safeRawDishes.length,
+              note:
+                safeRawDishes.length === 0
+                  ? `No eligible dishes from this menu fit within your strict total budget of ₹${activeStrictBudget} (including ₹${FLAT_DELIVERY_FEE_INR} delivery fee). Do NOT recommend any over-budget dish.`
+                  : `All dishes listed above fit within your strict total budget of ₹${activeStrictBudget} (including ₹${FLAT_DELIVERY_FEE_INR} delivery fee).`,
+            },
+          }
+        : {}),
       ...(etaContext?.maxEtaMinutes
         ? {
             etaFilter: {
@@ -1066,6 +1099,87 @@ export function compactToolResultForModel(
   }
 
   return parsed;
+}
+
+/**
+ * Deterministic guard ensuring high-value orders (> ₹2,000) and flagged
+ * preview confirmations always state the explicit confirmation requirement
+ * in the final assistant reply even if model prose omitted it.
+ */
+export function enforceHighValueConfirmationReply(
+  reply: string,
+  params: {
+    orderPreview?: OrderPreview | null;
+    authoritativeCartTotal?: number | null;
+    safetyProfile?: SafetyProfile | null;
+  }
+): {
+  reply: string;
+  highValueConfirmationRequired: boolean;
+  confirmationReason: string | null;
+} {
+  const authoritativeTotal =
+    typeof params.orderPreview?.total === "number"
+      ? params.orderPreview.total
+      : typeof params.authoritativeCartTotal === "number" &&
+          Number.isFinite(params.authoritativeCartTotal) &&
+          params.authoritativeCartTotal > 0
+        ? params.authoritativeCartTotal
+        : null;
+
+  const budgetCheck =
+    authoritativeTotal !== null
+      ? checkCartBudget(
+          authoritativeTotal,
+          params.safetyProfile ?? {
+            diet: "any",
+            allergens: [],
+            defaultBudget: null,
+          }
+        )
+      : null;
+
+  const exceedsHardLimit = authoritativeTotal !== null && authoritativeTotal > 2000;
+  const requiresConfirmation =
+    Boolean(params.orderPreview?.requiresConfirmation) ||
+    exceedsHardLimit;
+
+  if (!requiresConfirmation) {
+    return {
+      reply,
+      highValueConfirmationRequired: false,
+      confirmationReason: null,
+    };
+  }
+
+  const confirmationReason =
+    (exceedsHardLimit
+      ? budgetCheck?.confirmationReason
+      : params.orderPreview?.confirmationReason ?? budgetCheck?.confirmationReason) ??
+    "Your order exceeds ₹2,000. Please explicitly confirm before proceeding.";
+
+  const mentionsConfirm = /\bconfirm(?:ation)?\b|\bapprove\b|\bapproval\b/i.test(reply);
+  const mentionsThreshold = /2,000|2000/.test(reply);
+
+  const alreadyCommunicated = exceedsHardLimit
+    ? mentionsConfirm && mentionsThreshold
+    : mentionsConfirm;
+
+  if (alreadyCommunicated) {
+    return {
+      reply,
+      highValueConfirmationRequired: exceedsHardLimit,
+      confirmationReason,
+    };
+  }
+
+  const trimmed = reply.trim();
+  const suffix = `**Additional confirmation required:** ${confirmationReason}`;
+  return {
+    reply: trimmed ? `${trimmed}\n\n${suffix}` : suffix,
+    highValueConfirmationRequired: exceedsHardLimit,
+    confirmationReason,
+  };
 }
 
 const DESSERT_SNACK_RE =
@@ -1467,6 +1581,7 @@ export async function runGeminiAgent(params: {
     params.context?.sessionMemory?.activeOrderId;
   const turnDishes: GenieDishMemory[] = [];
   let orderPreview: OrderPreview | null = null;
+  let authoritativeCartTotal: number | null = null;
   let cartChanged = false;
   let activeOrderId: string | null = null;
   let turnsUsed = 0;
@@ -1540,6 +1655,7 @@ export async function runGeminiAgent(params: {
   }
   const etaContext = {
     maxEtaMinutes,
+    strictTotalBudget,
     deliveryAddress: etaDeliveryAddress,
     restaurantCoordsById,
   };
@@ -2164,6 +2280,13 @@ export async function runGeminiAgent(params: {
                 }
               }
               const extracted = extractAuthoritativeDishes(parsed).filter((d) => {
+                if (
+                  strictTotalBudget !== null &&
+                  (!Number.isFinite(d.price) ||
+                    d.price + FLAT_DELIVERY_FEE_INR > strictTotalBudget)
+                ) {
+                  return false;
+                }
                 if (!safetyProfile) return true;
                 try {
                   assertDishAllowed(
@@ -2209,6 +2332,12 @@ export async function runGeminiAgent(params: {
               }
               if (typeof menuRestaurant?.name === "string") {
                 activeRestaurantName = menuRestaurant.name;
+              }
+            }
+            if (item.call.name === "view_cart" && parsed && typeof parsed === "object") {
+              const subtotal = Number((parsed as { subtotal?: unknown }).subtotal);
+              if (Number.isFinite(subtotal) && subtotal > 0) {
+                authoritativeCartTotal = subtotal + FLAT_DELIVERY_FEE_INR;
               }
             }
             if (item.call.name === "track_order") {
@@ -2641,13 +2770,34 @@ export async function runGeminiAgent(params: {
             cartChanged = true;
             // Any cart edit invalidates an earlier checkout preview in this turn.
             orderPreview = null;
+            authoritativeCartTotal =
+              Number.isFinite(editResult.subtotal) && editResult.subtotal > 0
+                ? editResult.subtotal + FLAT_DELIVERY_FEE_INR
+                : null;
+            const editBudgetCheck =
+              authoritativeCartTotal !== null
+                ? checkCartBudget(
+                    authoritativeCartTotal,
+                    safetyProfile ?? { diet: "any", allergens: [], defaultBudget: null }
+                  )
+                : null;
             const summary = summarizeToolEvent(call.name, "ok", editResult, "");
             toolEvents.push({ name: call.name, status: "ok", summary });
             emit({ type: "tool", phase: "result", name: call.name, status: "ok", summary });
             responseParts[idx] = {
               functionResponse: {
                 name: call.name,
-                response: { result: editResult },
+                response: {
+                  result: editResult,
+                  ...(editBudgetCheck?.requiresConfirmation
+                    ? {
+                        highValueConfirmationRequired:
+                          authoritativeCartTotal !== null && authoritativeCartTotal > 2000,
+                        projectedTotalInr: authoritativeCartTotal,
+                        confirmationReason: editBudgetCheck.confirmationReason,
+                      }
+                    : {}),
+                },
               },
             };
           } catch (editError) {
@@ -3051,12 +3201,44 @@ export async function runGeminiAgent(params: {
           summary: mutSummary,
         });
 
+        let mutExtra: Record<string, unknown> | null = null;
         if (!isError) {
           if (call.name === "add_to_cart") {
             cartChanged = true;
+            orderPreview = null;
+            const addSubtotal =
+              parsed && typeof parsed === "object"
+                ? Number((parsed as { subtotal?: unknown }).subtotal)
+                : Number.NaN;
+            if (Number.isFinite(addSubtotal) && addSubtotal > 0) {
+              authoritativeCartTotal = addSubtotal + FLAT_DELIVERY_FEE_INR;
+              const addBudgetCheck = checkCartBudget(
+                authoritativeCartTotal,
+                safetyProfile ?? { diet: "any", allergens: [], defaultBudget: null }
+              );
+              if (addBudgetCheck.requiresConfirmation) {
+                mutExtra = {
+                  highValueConfirmationRequired: authoritativeCartTotal > 2000,
+                  projectedTotalInr: authoritativeCartTotal,
+                  confirmationReason: addBudgetCheck.confirmationReason,
+                };
+              }
+            }
           }
           if (call.name === "preview_order" && isOrderPreview(parsed)) {
             orderPreview = parsed;
+            authoritativeCartTotal = parsed.total;
+            if (parsed.requiresConfirmation) {
+              mutExtra = {
+                highValueConfirmationRequired: parsed.total > 2000,
+                projectedTotalInr: parsed.total,
+                confirmationReason:
+                  parsed.confirmationReason ??
+                  (parsed.total > 2000
+                    ? "Your order exceeds ₹2,000. Please explicitly confirm before proceeding."
+                    : null),
+              };
+            }
           }
         }
 
@@ -3068,6 +3250,7 @@ export async function runGeminiAgent(params: {
               : {
                   result:
                     parsed !== null ? parsed : rawText || "OK",
+                  ...(mutExtra ?? {}),
                 },
           },
         };
@@ -3222,6 +3405,13 @@ export async function runGeminiAgent(params: {
           "I couldn't find an exact match for that request right now. Try specifying a city (Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, or Pune) or a cuisine/dish preference.";
       }
     }
+
+    const enforcedConfirmation = enforceHighValueConfirmationReply(finalReply, {
+      orderPreview,
+      authoritativeCartTotal,
+      safetyProfile,
+    });
+    finalReply = enforcedConfirmation.reply;
 
     const metrics: GenieAgentMetrics = {
       turnsUsed,

@@ -19,8 +19,8 @@ export class EvalTokenRateLimitUnavailableError extends Error {
 const RATE_LIMIT_RPC = "consume_eval_token_rate_limit";
 const WINDOW_MS = 60_000;
 const GLOBAL_WINDOW_MS = 60 * 60_000;
-const MAX_PER_IP_PER_MINUTE = 10;
-const MAX_GLOBAL_PER_HOUR = 60;
+const MAX_PER_IP_PER_MINUTE = 30;
+const MAX_GLOBAL_PER_HOUR = 120;
 const MAX_TRACKED_IPS = 1000;
 
 interface Counter {

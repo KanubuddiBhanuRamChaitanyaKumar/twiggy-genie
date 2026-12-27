@@ -281,8 +281,8 @@ describe("POST /api/eval/token", () => {
     expect(mocks.deleteUser).toHaveBeenCalledTimes(2);
   });
 
-  it("enforces per-IP rate limiting with 429 and Retry-After", async () => {
-    for (let i = 0; i < 10; i++) {
+  it("allows a 15-task evaluator burst from one IP and enforces 429 after 30 requests/min", async () => {
+    for (let i = 0; i < 30; i++) {
       const ok = await evalTokenPOST(
         makeJsonRequest(
           { profile: { diet: "veg", allergens: [], city: "Hyderabad", budget: 500 } },

@@ -160,6 +160,11 @@ Cancellation mirrors order confirmation: `POST /api/orders/[orderId]/cancel/appr
 
 **All 14 live RPCs:** `add_to_cart_atomic`, `advance_due_orders`, `advance_order_status_atomic`, `approve_order_cancellation`, `approve_order_confirmation`, `cancel_order_atomic`, `cancel_order_with_approval_atomic`, `consume_eval_token_rate_limit`, `consume_genie_rate_limit`, `place_order_atomic`, `remove_from_cart_atomic`, `replace_cart_atomic`, `rls_auto_enable`, `update_cart_item_atomic`.
 
+- **Internal Genie-only cart helpers (NOT on `/mcp`):** `update_cart_item`, `remove_from_cart`, and `swap_cart_item` (`src/lib/domain/cart-edit.service.ts`) execute strictly inside `gemini-agent.ts` using existing atomic RPCs (`update_cart_item_atomic`, `remove_from_cart_atomic`, `add_to_cart_atomic`). Public `/mcp` preserves **exactly 8 tools**.
+- **Prompt-injection mitigation:** `compactToolResultForModel` omits `descriptionUntrusted` entirely so raw untrusted restaurant descriptions never enter Gemini's prompt context.
+- **Deterministic ETA evaluation:** `src/lib/domain/eta-filter.ts` applies `calculateDeliveryEta` with authoritative address coordinates and fails closed (disclosing uncertainty) when coordinates are missing or cities differ.
+- **Pending forward-only migration:** `20261227020000_eval_token_limits_and_cart_status_constraint.sql` (not yet applied to production) raises eval-token limits to `30/min per IP` & `120/hr global` and idempotently aligns `carts_status_check` to `('active', 'checked_out', 'abandoned')`.
+
 ## Trade-offs, Failure Handling & Honest Limitations
 
 - **Stateless Streamable HTTP MCP** avoids sticky sessions on Vercel serverless at the cost of returning `405` on authenticated `GET`/`DELETE`.

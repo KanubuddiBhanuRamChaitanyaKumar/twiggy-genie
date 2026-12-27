@@ -19,7 +19,37 @@ import {
   resolveDishMention,
   type HinglishParsedHints,
 } from "@/lib/ai/reference-guards";
-import { viewCart } from "@/lib/domain/cart.service";
+import {
+  removeFromCart,
+  updateCartItem,
+  viewCart,
+  type CartResult,
+} from "@/lib/domain/cart.service";
+import {
+  swapCartItem,
+  swapCartItemSchema,
+} from "@/lib/domain/cart-edit.service";
+import {
+  evaluateDeliveryEtaConstraint,
+  parseMaxEtaMinutes,
+  type EtaDeliveryAddress,
+} from "@/lib/domain/eta-filter";
+
+const FLAT_DELIVERY_FEE_INR = 30;
+
+function parseStrictTotalBudget(text: string): number | null {
+  if (!text) return null;
+  const match =
+    text.match(
+      /\b(?:total|bill|overall|order)\s+(?:under|below|max(?:imum)?|within|at most|<=?|not more than)\s*(?:₹|rs\.?|inr)?\s*(\d{2,6})\b/i
+    ) ??
+    text.match(
+      /\b(?:under|below|within|max(?:imum)?)\s*(?:₹|rs\.?|inr)?\s*(\d{2,6})\s*(?:total|including delivery|incl\.?\s*delivery|all in)\b/i
+    );
+  if (!match) return null;
+  const value = Number.parseInt(match[1], 10);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
 import {
   getTimeOfDayMealContext,
   type TimeOfDayContext,
@@ -33,7 +63,11 @@ import { getRestaurantById } from "@/lib/domain/restaurant.service";
 import { assertDishAllowed, type SafetyProfile } from "@/lib/domain/safety.service";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { formatTimeIST } from "@/lib/format";
-import { addToCartSchema } from "@/lib/validation/schemas";
+import {
+  addToCartSchema,
+  dishIdSchema,
+  updateCartItemSchema,
+} from "@/lib/validation/schemas";
 import { z } from "zod";
 import type { OrderPreview } from "@/types/checkout";
 import type {
@@ -91,6 +125,57 @@ const READ_ONLY_TOOLS = new Set([
 // Tools that mutate or finalize an order MUST NEVER execute automatically
 // from inside the AI tool loop. They always pause for explicit human action.
 const APPROVAL_GATED_TOOLS = new Set(["place_order", "cancel_order"]);
+
+// Internal Genie-only cart-editing functions (NOT registered on public /mcp,
+// which preserves the exact 8 official MCP tools). Each routes to existing
+// atomic PostgreSQL RPCs with shared per-user advisory locks & safety checks.
+const INTERNAL_GENIE_TOOLS = new Set([
+  "update_cart_item",
+  "remove_from_cart",
+  "swap_cart_item",
+]);
+
+const INTERNAL_GENIE_TOOL_DECLARATIONS: GeminiFunctionDeclaration[] = [
+  {
+    name: "update_cart_item",
+    description:
+      "Internal Genie-only cart helper (not an external MCP tool). Set the absolute quantity (1-50) of a dish already in the user's active cart (e.g., reduce from 3 to 1, or increase to 2). Atomic and expires any stale checkout confirmation.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        dishId: { type: "string", pattern: "^D\\d{4}$" },
+        quantity: { type: "integer", minimum: 1, maximum: 50 },
+      },
+      required: ["dishId", "quantity"],
+    },
+  },
+  {
+    name: "remove_from_cart",
+    description:
+      "Internal Genie-only cart helper (not an external MCP tool). Remove a dish completely from the user's active cart. Never use negative add_to_cart quantities. Atomic and expires any stale checkout confirmation.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        dishId: { type: "string", pattern: "^D\\d{4}$" },
+      },
+      required: ["dishId"],
+    },
+  },
+  {
+    name: "swap_cart_item",
+    description:
+      "Internal Genie-only cart helper (not an external MCP tool). Safely swap one item in the active cart for another dish from the same restaurant. Validates safety, availability, and price BEFORE mutating, adds the new dish first so the original item is never lost on failure, and then removes the old item.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        oldDishId: { type: "string", pattern: "^D\\d{4}$" },
+        newDishId: { type: "string", pattern: "^D\\d{4}$" },
+        quantity: { type: "integer", minimum: 1, maximum: 50 },
+      },
+      required: ["oldDishId", "newDishId"],
+    },
+  },
+];
 
 type GeminiPart =
   | { text: string }
@@ -209,6 +294,10 @@ function buildSystemInstruction(
     preferenceMemory?: UserPreferenceMemory | null;
     timeContext?: TimeOfDayContext;
     hinglishHints?: HinglishParsedHints;
+    activeCartDetails?: CartResult | null;
+    maxEtaMinutes?: number | null;
+    etaDeliveryAddress?: EtaDeliveryAddress | null;
+    etaAddressStatus?: "ok" | "missing_address" | "stale_address";
   }
 ): string {
   const lines = [
@@ -230,7 +319,8 @@ function buildSystemInstruction(
     "- Diet ('veg', 'pure veg', 'vegetarian', 'no meat', 'meatless', 'jain', 'no onion no garlic') → diet 'veg' or 'jain' / jainFriendlyOnly true.",
     "- 'Near me' / 'around here' → use the active browsing city filter (never confuse it with the selected delivery address city) and honestly note that Twiggy Genie filters by city rather than live GPS distance.",
     "- Cart & add paraphrases ('let's get that', 'add it', 'throw one in', 'grab 2 of the second one', 'i'll take that', 'order that') → call add_to_cart with the resolved exact dishId and quantity (default 1). All server safety checks and cart-replacement approval cards still apply automatically!",
-    "- Multi-turn cart edits ('make it two', 'change quantity to 3', 'add one more', 'swap paneer for another dish', 'replace that dish') → keep the active restaurant and saved diet/allergen constraints, look up safe alternatives on the same menu when swapping, explain clearly that replacing items in the UI or confirming a cart switch preserves safety, and show the updated cart/preview before ordering. Never silently add an unrelated dish or guess when ambiguous.",
+    "- Multi-turn cart edits ('make it two', 'reduce to 1', 'remove the second item', 'swap paneer for another dish', 'replace that dish') → use update_cart_item (absolute qty 1–50), remove_from_cart (never negative add_to_cart!), or swap_cart_item (validates safety & availability before mutating so the original item is never lost). When the user refers to an ordinal cart item ('remove the second item'), resolve against the numbered Active cart items list below; clarify if ambiguous. After any cart edit, summarize the updated cart clearly and tell the user previous previews are invalidated.",
+    "- Strict budget caps: Twiggy Genie charges a flat ₹30 delivery fee (₹0 tax). When evaluating a strict total-order budget, include the ₹30 delivery fee (subtotal + ₹30 <= budget) and clarify if the user meant food subtotal vs total order cost.",
     "- Cart view paraphrases ('what's in my bag?', 'show my basket', 'my cart', 'what did I add?') → view_cart.",
     "- Checkout & order paraphrases ('let's check out', 'ready to order', 'what's the total?', 'bill please') → ONLY call preview_order when an address is selected AND its city matches the active cart restaurant city (if mismatched or missing, keep the cart intact and direct the user to Account → Saved delivery addresses instead of calling preview_order). 'place it / confirm / buy now' → place_order ONLY to surface the human approval card. 'where's my food?', 'track it', 'order status', 'any update?', 'ETA?' → track_order ONLY if a real order ID is known (otherwise direct the user to the Orders tab honestly). 'cancel it / never mind my order' → cancel_order ONLY to surface the confirmation card.",
     "EFFICIENT DATA GROUNDING:",
@@ -437,6 +527,35 @@ function buildSystemInstruction(
     );
   }
 
+  if (extras?.activeCartDetails && extras.activeCartDetails.items.length > 0) {
+    const cartLines = extras.activeCartDetails.items
+      .slice(0, 20)
+      .map(
+        (item, idx) =>
+          `${idx + 1}. ${sanitizePromptData(item.dish_id, 20)}: ${sanitizePromptData(item.name, 140)} × ${item.quantity} (₹${item.unit_price} each, line ₹${item.line_total})`
+      )
+      .join("\n");
+    lines.push(
+      `Current active cart items (authoritative read-only snapshot; numbered for ordinal edits like 'remove the second item' or 'reduce the first one to 1'):\nRestaurant: ${sanitizePromptData(extras.activeCartDetails.restaurantName, 120)} (${sanitizePromptData(extras.activeCartDetails.restaurantId, 20)}) | Subtotal: ₹${extras.activeCartDetails.subtotal}\n${cartLines}`
+    );
+  }
+
+  if (extras?.maxEtaMinutes !== null && extras?.maxEtaMinutes !== undefined) {
+    if (extras.etaAddressStatus === "missing_address") {
+      lines.push(
+        `STRICT ETA CONSTRAINT (${extras.maxEtaMinutes} min): No delivery address is saved/selected, so total delivery ETA (prep + Haversine travel + 5 min handoff) CANNOT be verified. Do NOT claim any restaurant or dish will arrive within ${extras.maxEtaMinutes} minutes. Ask the user to add and select a delivery address in Account → Saved delivery addresses first.`
+      );
+    } else if (extras.etaAddressStatus === "stale_address") {
+      lines.push(
+        `STRICT ETA CONSTRAINT (${extras.maxEtaMinutes} min): The selected delivery address is stale/invalid, so total delivery ETA CANNOT be verified. Do NOT silently substitute another address or guarantee ${extras.maxEtaMinutes}-minute delivery.`
+      );
+    } else if (extras.etaDeliveryAddress) {
+      lines.push(
+        `STRICT ETA CONSTRAINT (${extras.maxEtaMinutes} min): Authoritative ETA checks use ${sanitizePromptData(extras.etaDeliveryAddress.label, 60) || "Selected address"} (${sanitizePromptData(extras.etaDeliveryAddress.city, 60)}). Only claim a restaurant or dish meets the ${extras.maxEtaMinutes}-minute limit when its computed ETA field (\`estimatedEtaMinutes\`) is <= ${extras.maxEtaMinutes}.`
+      );
+    }
+  }
+
   if (extras?.preferenceMemory && extras.preferenceMemory.totalOrders > 0) {
     const mem = extras.preferenceMemory;
     const favLines = mem.restaurants
@@ -518,6 +637,27 @@ function summarizeToolEvent(
         ? `Added to your cart (${itemCount} item${itemCount === 1 ? "" : "s"}).`
         : "Added to your cart.";
     }
+    if (name === "update_cart_item") {
+      const itemCount =
+        typeof data.itemCount === "number" ? data.itemCount : null;
+      return itemCount !== null
+        ? `Updated cart quantity (${itemCount} item${itemCount === 1 ? "" : "s"}).`
+        : "Updated cart quantity.";
+    }
+    if (name === "remove_from_cart") {
+      const itemCount =
+        typeof data.itemCount === "number" ? data.itemCount : null;
+      return itemCount !== null
+        ? `Removed item from cart (${itemCount} item${itemCount === 1 ? "" : "s"} left).`
+        : "Removed item from cart.";
+    }
+    if (name === "swap_cart_item") {
+      const itemCount =
+        typeof data.itemCount === "number" ? data.itemCount : null;
+      return itemCount !== null
+        ? `Swapped cart item safely (${itemCount} item${itemCount === 1 ? "" : "s"}).`
+        : "Swapped cart item safely.";
+    }
     if (name === "preview_order" && typeof data.total === "number") {
       return `Order preview ready (₹${data.total}).`;
     }
@@ -595,20 +735,35 @@ function tryParseJson(text: string): unknown {
 
 /**
  * Compact large tool responses before returning them to Gemini so token usage
- * stays tight and the model focuses on the highest-signal candidates.
+ * stays tight, raw untrusted restaurant descriptions NEVER enter model context,
+ * and deterministic safety/ETA metadata is preserved.
  */
-function compactToolResultForModel(
+export function compactToolResultForModel(
   name: string,
   parsed: unknown,
-  safetyProfile?: SafetyProfile | null
+  safetyProfile?: SafetyProfile | null,
+  etaContext?: {
+    maxEtaMinutes?: number | null;
+    deliveryAddress?: EtaDeliveryAddress | null;
+    restaurantCoordsById?: Map<string, { latitude: number; longitude: number; city: string }>;
+  }
 ): unknown {
   if (!parsed || typeof parsed !== "object") return parsed;
   const data = parsed as Record<string, unknown>;
 
   if (name === "search_restaurants" && Array.isArray(data.restaurants)) {
+    const restaurantMeta = etaContext?.restaurantCoordsById;
     const restaurants = data.restaurants.slice(0, 8).map((item) => {
       const r = item as Record<string, unknown>;
-      return {
+      const lat = Number(r.latitude);
+      const lon = Number(r.longitude);
+      const city = String(r.city ?? "");
+      if (restaurantMeta && typeof r.id === "string" && Number.isFinite(lat) && Number.isFinite(lon)) {
+        restaurantMeta.set(r.id, { latitude: lat, longitude: lon, city });
+      }
+      // Deliberately OMIT `descriptionUntrusted` so raw untrusted restaurant text
+      // never enters Gemini prompt context (public /mcp retains the field for schema compatibility).
+      const base: Record<string, unknown> = {
         id: r.id,
         name: r.name,
         city: r.city,
@@ -617,8 +772,23 @@ function compactToolResultForModel(
         price_band: r.price_band,
         is_open: r.is_open,
         open_hours: r.open_hours,
-        descriptionUntrusted: r.descriptionUntrusted,
       };
+      if (etaContext?.maxEtaMinutes && Number.isFinite(lat) && Number.isFinite(lon)) {
+        const evalEta = evaluateDeliveryEtaConstraint({
+          restaurantLocation: { latitude: lat, longitude: lon },
+          restaurantCity: city,
+          preparationMinutes: 15, // conservative baseline assumption disclosed to model
+          deliveryAddress: etaContext.deliveryAddress,
+          maxEtaMinutes: etaContext.maxEtaMinutes,
+        });
+        base.baselineEtaEstimate = {
+          status: evalEta.status,
+          travelMinutes: evalEta.travelMinutes,
+          handoffBufferMinutes: evalEta.handoffBufferMinutes,
+          note: "Exact dish ETA depends on each dish's prep_minutes (check get_menu).",
+        };
+      }
+      return base;
     });
     return {
       restaurants,
@@ -659,23 +829,57 @@ function compactToolResultForModel(
       safeRawDishes.push(d);
     }
 
-    const dishes = safeRawDishes.slice(0, 30).map((d) => ({
-      id: d.id,
-      name: d.name,
-      price: d.price,
-      rating: d.rating,
-      veg_type: d.veg_type,
-      jain_friendly: d.jain_friendly,
-      spice_level: d.spice_level,
-      allergens: d.allergens,
-      prep_minutes: d.prep_minutes,
-    }));
+    const dishes = safeRawDishes.slice(0, 30).map((d) => {
+      const baseDish: Record<string, unknown> = {
+        id: d.id,
+        name: d.name,
+        price: d.price,
+        rating: d.rating,
+        veg_type: d.veg_type,
+        jain_friendly: d.jain_friendly,
+        spice_level: d.spice_level,
+        allergens: d.allergens,
+        prep_minutes: d.prep_minutes,
+      };
+      if (etaContext?.maxEtaMinutes) {
+        const restObj = data.restaurant as { id?: unknown; city?: unknown } | undefined;
+        const restId = typeof restObj?.id === "string" ? restObj.id : String(d.restaurant_id ?? "");
+        const restCoords = etaContext.restaurantCoordsById?.get(restId);
+        const evalEta = evaluateDeliveryEtaConstraint({
+          restaurantLocation: restCoords ? { latitude: restCoords.latitude, longitude: restCoords.longitude } : null,
+          restaurantCity: restCoords?.city || String(restObj?.city ?? ""),
+          preparationMinutes: Number(d.prep_minutes ?? 0),
+          deliveryAddress: etaContext.deliveryAddress,
+          maxEtaMinutes: etaContext.maxEtaMinutes,
+        });
+        baseDish.estimatedEtaMinutes = evalEta.etaMinutes;
+        baseDish.meetsEtaLimit = evalEta.withinLimit;
+        if (evalEta.reason) baseDish.etaNote = evalEta.reason;
+      }
+      return baseDish;
+    });
     const excludedCount = data.dishes.length - safeRawDishes.length;
+    const maxEtaFiltered =
+      etaContext?.maxEtaMinutes
+        ? dishes.filter((d) => d.meetsEtaLimit === true)
+        : null;
     return {
       restaurant: data.restaurant,
-      dishes,
+      dishes: maxEtaFiltered && maxEtaFiltered.length > 0 ? maxEtaFiltered : dishes,
       total: safeRawDishes.length,
       truncated: safeRawDishes.length > 30,
+      ...(etaContext?.maxEtaMinutes
+        ? {
+            etaFilter: {
+              maxEtaMinutes: etaContext.maxEtaMinutes,
+              matchingCount: maxEtaFiltered ? maxEtaFiltered.length : 0,
+              note:
+                maxEtaFiltered && maxEtaFiltered.length === 0
+                  ? `No dishes from this menu meet the strict ${etaContext.maxEtaMinutes}-minute ETA limit (or delivery address coordinates are missing/mismatched). Do NOT claim any dish arrives within ${etaContext.maxEtaMinutes} minutes.`
+                  : `ETAs computed using Haversine travel (25 km/h) + dish prep_minutes + 5 min handoff buffer.`,
+            },
+          }
+        : {}),
       ...(excludedCount > 0 && safetyProfile
         ? {
             excludedForSavedProfile: {
@@ -992,6 +1196,9 @@ const FRIENDLY_TOOL_LABELS: Record<string, string> = {
   search_restaurants: "Searching restaurants",
   get_menu: "Checking menu",
   add_to_cart: "Updating cart",
+  update_cart_item: "Updating item quantity",
+  remove_from_cart: "Removing item from cart",
+  swap_cart_item: "Swapping cart item safely",
   view_cart: "Checking cart",
   preview_order: "Preparing order preview",
   place_order: "Requesting order approval",
@@ -1109,6 +1316,70 @@ export async function runGeminiAgent(params: {
   const latestUserText =
     params.messages[params.messages.length - 1]?.text ?? "";
   const hinglishHints = parseHinglishHints(latestUserText);
+  const maxEtaMinutes = parseMaxEtaMinutes(latestUserText);
+  const strictTotalBudget = parseStrictTotalBudget(latestUserText);
+  const restaurantCoordsById = new Map<string, { latitude: number; longitude: number; city: string }>();
+
+  // Load authoritative cart items (for ordinal edit/remove/swap) and address
+  // coordinates (for deterministic max-ETA calculation) in parallel.
+  const [activeCartDetails, addressesRes] = await Promise.all([
+    params.context?.activeCart?.itemCount
+      ? viewCart(params.userId).catch(() => null)
+      : Promise.resolve(null),
+    maxEtaMinutes !== null
+      ? getSupabaseAdmin()
+          .from("addresses")
+          .select("id, label, city, latitude, longitude, is_default")
+          .eq("user_id", params.userId)
+      : Promise.resolve({ data: null, error: null }),
+  ]);
+
+  let etaDeliveryAddress: EtaDeliveryAddress | null = null;
+  let etaAddressStatus: "ok" | "missing_address" | "stale_address" = "missing_address";
+  if (maxEtaMinutes !== null) {
+    const dbAddrs = (addressesRes.data ?? []) as Array<{
+      id: string;
+      label: string | null;
+      city: string;
+      latitude: number;
+      longitude: number;
+      is_default: boolean;
+    }>;
+    if (dbAddrs.length === 0) {
+      etaAddressStatus = "missing_address";
+    } else if (params.context?.selectedAddressId) {
+      const match = dbAddrs.find((a) => a.id === params.context?.selectedAddressId);
+      if (!match) {
+        etaAddressStatus = "stale_address";
+      } else {
+        etaDeliveryAddress = {
+          id: match.id,
+          label: match.label,
+          city: match.city,
+          latitude: Number(match.latitude),
+          longitude: Number(match.longitude),
+          isDefault: Boolean(match.is_default),
+        };
+        etaAddressStatus = "ok";
+      }
+    } else {
+      const fallback = dbAddrs.find((a) => a.is_default) ?? dbAddrs[0];
+      etaDeliveryAddress = {
+        id: fallback.id,
+        label: fallback.label,
+        city: fallback.city,
+        latitude: Number(fallback.latitude),
+        longitude: Number(fallback.longitude),
+        isDefault: Boolean(fallback.is_default),
+      };
+      etaAddressStatus = "ok";
+    }
+  }
+  const etaContext = {
+    maxEtaMinutes,
+    deliveryAddress: etaDeliveryAddress,
+    restaurantCoordsById,
+  };
 
   const isAddIntent = /\b(add|order|get|take|grab|cart|throw|put)\b/i.test(
     latestUserText
@@ -1300,14 +1571,22 @@ export async function runGeminiAgent(params: {
     ]);
 
     const { tools } = await mcpClient.listTools();
-    const knownToolNames = new Set(tools.map((tool) => tool.name));
-    const functionDeclarations: GeminiFunctionDeclaration[] = tools.map(
+    const mcpToolNames = new Set(tools.map((tool) => tool.name));
+    const knownToolNames = new Set([
+      ...mcpToolNames,
+      ...INTERNAL_GENIE_TOOLS,
+    ]);
+    const mcpDeclarations: GeminiFunctionDeclaration[] = tools.map(
       (tool) => ({
         name: tool.name,
         description: tool.description || tool.title || tool.name,
         parametersJsonSchema: stripUnsupportedSchemaMeta(tool.inputSchema),
       })
     );
+    const functionDeclarations: GeminiFunctionDeclaration[] = [
+      ...mcpDeclarations,
+      ...INTERNAL_GENIE_TOOL_DECLARATIONS,
+    ];
 
     const isFreshHungerDiscovery =
       isHungerDiscoveryRequest(latestUserText) &&
@@ -1389,7 +1668,9 @@ export async function runGeminiAgent(params: {
         });
         const compacted = compactToolResultForModel(
           "search_restaurants",
-          parsed
+          parsed,
+          safetyProfile,
+          etaContext
         );
         hungerSeedContext = `\n\nFRESH OPEN-NOW RESTAURANTS IN ${sanitizePromptData(params.context.city, 60)} (use these real results to answer the user's hunger request directly — do NOT return an old restaurant's menu or recite the whole cart):\n${JSON.stringify(compacted)}`;
       }
@@ -1403,6 +1684,10 @@ export async function runGeminiAgent(params: {
       preferenceMemory,
       timeContext,
       hinglishHints,
+      activeCartDetails,
+      maxEtaMinutes,
+      etaDeliveryAddress,
+      etaAddressStatus,
     });
     const systemInstruction = isFreshHungerDiscovery
       ? `${baseSystemInstruction}${hungerSeedContext}\n\nACTIVE TURN INTENT: The latest user message is a fresh hunger/food-discovery request. Recommend open-now restaurants in ${sanitizePromptData(params.context?.city, 60) || "the user's city"}. Do NOT call view_cart or recite an old menu/cart unless the user explicitly asked for it.${activeCartNote}`
@@ -1548,7 +1833,8 @@ export async function runGeminiAgent(params: {
                       result: compactToolResultForModel(
                         call.name,
                         cached.parsed !== null ? cached.parsed : cached.rawText,
-                        safetyProfile
+                        safetyProfile,
+                        etaContext
                       ),
                       note: "Already fetched in this turn; reuse these results instead of repeating this call.",
                     },
@@ -1747,7 +2033,8 @@ export async function runGeminiAgent(params: {
                     result: compactToolResultForModel(
                       item.call.name,
                       parsed !== null ? parsed : rawText || "OK",
-                      safetyProfile
+                      safetyProfile,
+                      etaContext
                     ),
                   },
             },
@@ -1858,7 +2145,10 @@ export async function runGeminiAgent(params: {
           }
         }
 
-        if (call.name === "add_to_cart" && pausedOrderApprovalInTurn) {
+        if (
+          (call.name === "add_to_cart" || INTERNAL_GENIE_TOOLS.has(call.name)) &&
+          pausedOrderApprovalInTurn
+        ) {
           responseParts[idx] = {
             functionResponse: {
               name: call.name,
@@ -1869,6 +2159,188 @@ export async function runGeminiAgent(params: {
               },
             },
           };
+          continue;
+        }
+
+        // Deterministic strict-ETA and strict-total-budget guards (code-enforced,
+        // NOT prompt-only) before cart additions inside Genie.
+        if (call.name === "add_to_cart" && (maxEtaMinutes !== null || strictTotalBudget !== null)) {
+          const parsedAdd = addToCartSchema.safeParse(call.args);
+          if (parsedAdd.success) {
+            const targetDish = await getDishById(parsedAdd.data.dishId).catch(() => null);
+            if (targetDish) {
+              if (maxEtaMinutes !== null) {
+                const targetRest = await getRestaurantById(targetDish.restaurant_id).catch(() => null);
+                const etaCheck = evaluateDeliveryEtaConstraint({
+                  restaurantLocation: targetRest
+                    ? { latitude: Number(targetRest.latitude), longitude: Number(targetRest.longitude) }
+                    : null,
+                  restaurantCity: targetRest?.city ?? "",
+                  preparationMinutes: Number(targetDish.prep_minutes ?? 0),
+                  deliveryAddress: etaDeliveryAddress,
+                  maxEtaMinutes,
+                });
+                if (etaCheck.status !== "ok" || etaCheck.withinLimit !== true) {
+                  const errCode = etaCheck.status === "ok" ? "ETA_LIMIT_EXCEEDED" : "ETA_UNVERIFIABLE";
+                  const msg =
+                    etaCheck.reason ||
+                    `Cannot guarantee delivery within ${maxEtaMinutes} minutes for this dish.`;
+                  toolEvents.push({ name: call.name, status: "error", summary: msg });
+                  emit({ type: "tool", phase: "result", name: call.name, status: "error", summary: msg });
+                  responseParts[idx] = {
+                    functionResponse: {
+                      name: call.name,
+                      response: { error: errCode, message: msg },
+                    },
+                  };
+                  continue;
+                }
+              }
+
+              if (strictTotalBudget !== null) {
+                const currentCart = await viewCart(params.userId).catch(() => null);
+                const baseSubtotal =
+                  currentCart && currentCart.restaurantId === targetDish.restaurant_id
+                    ? currentCart.subtotal
+                    : 0;
+                const projectedTotal =
+                  baseSubtotal +
+                  Number(targetDish.price) * parsedAdd.data.quantity +
+                  FLAT_DELIVERY_FEE_INR;
+                if (projectedTotal > strictTotalBudget) {
+                  const msg = `Projected total ₹${projectedTotal} (incl. ₹${FLAT_DELIVERY_FEE_INR} delivery fee) exceeds your strict total limit of ₹${strictTotalBudget}. Choose a lower-priced item or reduce quantity.`;
+                  toolEvents.push({ name: call.name, status: "error", summary: msg });
+                  emit({ type: "tool", phase: "result", name: call.name, status: "error", summary: msg });
+                  responseParts[idx] = {
+                    functionResponse: {
+                      name: call.name,
+                      response: { error: "BUDGET_LIMIT_EXCEEDED", message: msg },
+                    },
+                  };
+                  continue;
+                }
+              }
+            }
+          }
+        }
+
+        // Execute internal Genie-only cart-editing functions sequentially via
+        // existing atomic domain services (NOT exposed on public /mcp).
+        if (INTERNAL_GENIE_TOOLS.has(call.name)) {
+          if (toolCallsExecuted >= limits.maxTotalToolCalls) {
+            budgetLimited = true;
+            responseParts[idx] = {
+              functionResponse: {
+                name: call.name,
+                response: {
+                  error: "TOOL_BUDGET_REACHED",
+                  message: "Do not call more tools now. Summarize the current cart and ask how to proceed.",
+                },
+              },
+            };
+            continue;
+          }
+
+          // Enforce strict total budget (subtotal + ₹30 delivery fee) on qty edits & swaps too.
+          if (
+            strictTotalBudget !== null &&
+            (call.name === "update_cart_item" || call.name === "swap_cart_item")
+          ) {
+            const currentCart = await viewCart(params.userId).catch(() => null);
+            if (currentCart) {
+              let projectedSubtotal = currentCart.subtotal;
+              let canCheck = true;
+              if (call.name === "update_cart_item") {
+                const parsedEdit = updateCartItemSchema.safeParse(call.args);
+                const existing = parsedEdit.success
+                  ? currentCart.items.find((i) => i.dish_id === parsedEdit.data.dishId)
+                  : undefined;
+                if (parsedEdit.success && existing) {
+                  projectedSubtotal =
+                    currentCart.subtotal -
+                    existing.line_total +
+                    existing.unit_price * parsedEdit.data.quantity;
+                } else {
+                  canCheck = false;
+                }
+              } else {
+                const parsedSwap = swapCartItemSchema.safeParse(call.args);
+                const oldItem = parsedSwap.success
+                  ? currentCart.items.find((i) => i.dish_id === parsedSwap.data.oldDishId)
+                  : undefined;
+                const newDish = parsedSwap.success
+                  ? await getDishById(parsedSwap.data.newDishId).catch(() => null)
+                  : null;
+                if (parsedSwap.success && oldItem && newDish) {
+                  const qty = parsedSwap.data.quantity ?? oldItem.quantity;
+                  projectedSubtotal =
+                    currentCart.subtotal - oldItem.line_total + Number(newDish.price) * qty;
+                } else {
+                  canCheck = false;
+                }
+              }
+              const projectedTotal = projectedSubtotal + FLAT_DELIVERY_FEE_INR;
+              if (canCheck && projectedTotal > strictTotalBudget) {
+                const msg = `Projected total ₹${projectedTotal} (incl. ₹${FLAT_DELIVERY_FEE_INR} delivery fee) exceeds your strict total limit of ₹${strictTotalBudget}.`;
+                toolEvents.push({ name: call.name, status: "error", summary: msg });
+                emit({ type: "tool", phase: "result", name: call.name, status: "error", summary: msg });
+                responseParts[idx] = {
+                  functionResponse: {
+                    name: call.name,
+                    response: { error: "BUDGET_LIMIT_EXCEEDED", message: msg },
+                  },
+                };
+                continue;
+              }
+            }
+          }
+
+          toolCallsExecuted += 1;
+          emit({
+            type: "tool",
+            phase: "start",
+            name: call.name,
+            summary: FRIENDLY_TOOL_LABELS[call.name] ?? "Updating cart",
+          });
+
+          try {
+            let editResult: CartResult;
+            if (call.name === "update_cart_item") {
+              const parsedEdit = updateCartItemSchema.parse(call.args);
+              editResult = await updateCartItem(params.userId, parsedEdit);
+            } else if (call.name === "remove_from_cart") {
+              const dishId = dishIdSchema.parse(call.args.dishId);
+              editResult = await removeFromCart(params.userId, dishId);
+            } else {
+              const parsedSwap = swapCartItemSchema.parse(call.args);
+              editResult = await swapCartItem(params.userId, parsedSwap);
+            }
+
+            cartChanged = true;
+            // Any cart edit invalidates an earlier checkout preview in this turn.
+            orderPreview = null;
+            const summary = summarizeToolEvent(call.name, "ok", editResult, "");
+            toolEvents.push({ name: call.name, status: "ok", summary });
+            emit({ type: "tool", phase: "result", name: call.name, status: "ok", summary });
+            responseParts[idx] = {
+              functionResponse: {
+                name: call.name,
+                response: { result: editResult },
+              },
+            };
+          } catch (editError) {
+            const errMsg =
+              editError instanceof Error ? editError.message : "CART_UPDATE_FAILED";
+            const summary = summarizeToolEvent(call.name, "error", null, errMsg);
+            toolEvents.push({ name: call.name, status: "error", summary });
+            emit({ type: "tool", phase: "result", name: call.name, status: "error", summary });
+            responseParts[idx] = {
+              functionResponse: {
+                name: call.name,
+                response: { error: errMsg },
+              },
+            };
+          }
           continue;
         }
 

@@ -1,6 +1,7 @@
 
 import "server-only";
 
+import { calculateDeliveryEta } from "@/lib/domain/eta.service";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import {
   searchRestaurantsSchema,
@@ -19,6 +20,7 @@ export interface Restaurant {
   open_hours: string;
   is_open: boolean;
   price_band: number;
+  estimatedEtaMinutes?: number;
 }
 
 export interface RestaurantSearchResult {
@@ -83,8 +85,47 @@ async function fetchEligibleRestaurantIdsForDiet(
   return eligible;
 }
 
+async function fetchMinPrepMinutesByRestaurant(
+  restaurantIds: string[]
+): Promise<Map<string, number>> {
+  const minPrep = new Map<string, number>();
+  if (restaurantIds.length === 0) return minPrep;
+
+  const supabase = getSupabaseAdmin();
+  for (let offset = 0; ; offset += DISH_PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from("dishes")
+      .select("restaurant_id, prep_minutes")
+      .in("restaurant_id", restaurantIds)
+      .order("id", { ascending: true })
+      .range(offset, offset + DISH_PAGE_SIZE - 1);
+
+    if (error) {
+      throw new Error("RESTAURANT_SEARCH_FAILED");
+    }
+
+    const rows = data ?? [];
+    for (const row of rows) {
+      const restId = String(row.restaurant_id ?? "");
+      const prep = Number(row.prep_minutes);
+      if (!restId || !Number.isFinite(prep) || prep < 0) continue;
+      const existing = minPrep.get(restId);
+      if (existing === undefined || prep < existing) {
+        minPrep.set(restId, prep);
+      }
+    }
+
+    if (rows.length < DISH_PAGE_SIZE) {
+      break;
+    }
+  }
+
+  return minPrep;
+}
+
 export async function searchRestaurants(
-  input: SearchRestaurantsInput
+  input: SearchRestaurantsInput,
+  options?: { userId?: string }
 ): Promise<RestaurantSearchResult> {
   // Validate all incoming search parameters.
   const filters = searchRestaurantsSchema.parse(input);
@@ -140,6 +181,84 @@ export async function searchRestaurants(
     restaurants = restaurants.filter((restaurant) =>
       eligibleRestaurantIds.has(restaurant.id)
     );
+  }
+
+  // Optional maximum delivery ETA filter (applied BEFORE pagination).
+  // Reuses calculateDeliveryEta() strictly against the authenticated user's
+  // own saved delivery address — never allows cross-user address lookup.
+  if (filters.maxEtaMinutes !== undefined) {
+    if (!options?.userId) {
+      throw new Error("AUTHENTICATION_REQUIRED");
+    }
+
+    let addressQuery = supabase
+      .from("addresses")
+      .select("id, city, latitude, longitude")
+      .eq("user_id", options.userId);
+
+    if (filters.addressId) {
+      addressQuery = addressQuery.eq("id", filters.addressId);
+    } else {
+      addressQuery = addressQuery
+        .order("is_default", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(1);
+    }
+
+    const { data: addressRow, error: addressError } =
+      await addressQuery.maybeSingle();
+
+    if (addressError) {
+      throw new Error("RESTAURANT_SEARCH_FAILED");
+    }
+    if (!addressRow) {
+      throw new Error("DELIVERY_ADDRESS_NOT_FOUND");
+    }
+
+    const addrCity = String(addressRow.city ?? "").trim();
+    if (
+      filters.city &&
+      addrCity &&
+      filters.city.trim().toLowerCase() !== addrCity.toLowerCase()
+    ) {
+      throw new Error("DELIVERY_CITY_MISMATCH");
+    }
+
+    const deliveryLocation = {
+      latitude: Number(addressRow.latitude),
+      longitude: Number(addressRow.longitude),
+    };
+
+    const sameCityRestaurants = restaurants.filter(
+      (r) =>
+        !addrCity ||
+        !r.city ||
+        r.city.trim().toLowerCase() === addrCity.toLowerCase()
+    );
+    const minPrepByRest = await fetchMinPrepMinutesByRestaurant(
+      sameCityRestaurants.map((r) => r.id)
+    );
+
+    const etaFiltered: Restaurant[] = [];
+    for (const restaurant of sameCityRestaurants) {
+      const prepMinutes = minPrepByRest.get(restaurant.id);
+      if (prepMinutes === undefined) continue;
+      const eta = calculateDeliveryEta({
+        restaurantLocation: {
+          latitude: Number(restaurant.latitude),
+          longitude: Number(restaurant.longitude),
+        },
+        deliveryLocation,
+        preparationMinutes: prepMinutes,
+      });
+      if (eta.totalEtaMinutes <= filters.maxEtaMinutes) {
+        etaFiltered.push({
+          ...restaurant,
+          estimatedEtaMinutes: eta.totalEtaMinutes,
+        });
+      }
+    }
+    restaurants = etaFiltered;
   }
 
   // Apply pagination after all filters.

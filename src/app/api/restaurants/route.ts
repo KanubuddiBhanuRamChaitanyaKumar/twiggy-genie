@@ -2,8 +2,14 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 
+import { requireUser } from "@/lib/domain/auth.service";
 import { searchRestaurants } from "@/lib/domain/restaurant.service";
 import { searchRestaurantsSchema } from "@/lib/validation/schemas";
+
+const ETA_CLIENT_ERRORS = new Set([
+  "DELIVERY_ADDRESS_NOT_FOUND",
+  "DELIVERY_CITY_MISMATCH",
+]);
 
 function parseOptionalNumberParam(
   searchParams: URLSearchParams,
@@ -33,12 +39,18 @@ export async function GET(request: Request) {
             ? false
             : undefined,
       diet: searchParams.get("diet") || undefined,
+      maxEtaMinutes: parseOptionalNumberParam(searchParams, "maxEtaMinutes"),
+      addressId: searchParams.get("addressId") || undefined,
       limit: parseOptionalNumberParam(searchParams, "limit"),
       offset: parseOptionalNumberParam(searchParams, "offset"),
     };
 
     const filters = searchRestaurantsSchema.parse(rawFilters);
-    const result = await searchRestaurants(filters);
+    // Keep public catalog browsing unauthenticated; require auth ONLY when
+    // filtering by delivery ETA against the user's saved address.
+    const userId =
+      filters.maxEtaMinutes !== undefined ? (await requireUser()).id : undefined;
+    const result = await searchRestaurants(filters, userId ? { userId } : undefined);
 
     return NextResponse.json({
       success: true,
@@ -51,6 +63,20 @@ export async function GET(request: Request) {
           success: false,
           error: "INVALID_REQUEST",
         },
+        { status: 400 }
+      );
+    }
+
+    const message = error instanceof Error ? error.message : "";
+    if (message === "AUTHENTICATION_REQUIRED") {
+      return NextResponse.json(
+        { success: false, error: "AUTHENTICATION_REQUIRED" },
+        { status: 401 }
+      );
+    }
+    if (ETA_CLIENT_ERRORS.has(message)) {
+      return NextResponse.json(
+        { success: false, error: message },
         { status: 400 }
       );
     }

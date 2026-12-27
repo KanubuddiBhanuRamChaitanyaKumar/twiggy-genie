@@ -50,6 +50,8 @@ export const searchRestaurantsSchema = z.object({
   minRating: z.number().min(0).max(5).optional(),
   openNow: z.boolean().optional(),
   diet: dietSchema.optional(),
+  maxEtaMinutes: z.number().int().min(5).max(180).optional(),
+  addressId: z.string().uuid().optional(),
   limit: z.number().int().min(1).max(50).default(10),
   offset: z.number().int().min(0).default(0),
 });

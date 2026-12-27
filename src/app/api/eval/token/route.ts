@@ -18,7 +18,7 @@ const evalProfileSchema = z.strictObject({
   diet: evalDietSchema,
   allergens: z.array(allergenSchema).max(7).default([]),
   city: z.string().trim().min(1).max(60).pipe(citySchema),
-  budget: z.number().finite().positive().max(MAX_EVAL_BUDGET_INR),
+  budget: z.number().finite().positive().max(MAX_EVAL_BUDGET_INR).nullable().optional(),
 });
 
 const evalTokenRequestSchema = z.union([
@@ -134,7 +134,7 @@ export async function POST(request: Request) {
     const profilePayload = {
       diet: profile.diet,
       allergens: uniqueAllergens,
-      default_budget: profile.budget,
+      default_budget: profile.budget ?? null,
       preferred_city: profile.city,
       updated_at: new Date().toISOString(),
     };

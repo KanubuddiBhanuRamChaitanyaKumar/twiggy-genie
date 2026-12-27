@@ -425,6 +425,28 @@ describe("POST /api/eval/token", () => {
     expect(flatInjected.status).toBe(400);
   });
 
+  it("accepts omitted budget (matching 39/40 official dataset intents) and stores default_budget as null", async () => {
+    const res = await evalTokenPOST(
+      makeJsonRequest({
+        diet: "veg",
+        allergens: ["peanut"],
+        city: "Bengaluru",
+      })
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    await expect(res.json()).resolves.toEqual({ token: ISSUED_JWT });
+    expect(mocks.insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: CREATED_USER_ID,
+        diet: "veg",
+        allergens: ["peanut"],
+        default_budget: null,
+        preferred_city: "Bengaluru",
+      })
+    );
+  });
+
   it("cleans up the created auth user when default address insertion fails", async () => {
     mocks.insert
       .mockResolvedValueOnce({ error: null })

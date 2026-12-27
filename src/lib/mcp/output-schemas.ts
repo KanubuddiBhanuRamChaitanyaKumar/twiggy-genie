@@ -16,6 +16,7 @@ export const restaurantOutputSchema = z.object({
   open_hours: z.string(),
   is_open: z.boolean(),
   price_band: z.number(),
+  estimatedEtaMinutes: z.number().optional(),
   descriptionUntrusted: z.object({
     content: z.string(),
     trusted: z.literal(false),

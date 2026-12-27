@@ -476,16 +476,27 @@ test("signed-in cart mismatch, decline, atomic failure, replace, badge updates, 
 
   await page.getByRole("button", { name: "Review order" }).click();
   await expect(
-    page.getByRole("heading", { name: "Checkout preview" })
+    page.getByRole("heading", { name: "Review & verify order" })
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Place order$/i })).toHaveCount(0);
+  await page.getByRole("button", { name: "Verify order" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Ready to place order" })
   ).toBeVisible();
   await expect(page.getByText("42 MG Road")).toBeVisible();
   expect(state.previewCalls).toBe(1);
 
-  // 7a. Back to cart + change delivery address clears preview and updates selected address
+  // 7a. Back to cart from verified summary returns to unverified review step (Place order hidden),
+  // then Back to cart again returns to editable cart.
   await page.getByRole("button", { name: "Back to cart" }).click();
   await expect(
-    page.getByRole("heading", { name: "Checkout preview" })
+    page.getByRole("heading", { name: "Ready to place order" })
   ).toBeHidden();
+  await expect(
+    page.getByRole("heading", { name: "Review & verify order" })
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Place order$/i })).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to cart" }).click();
   await expect(page.getByRole("heading", { name: "Your cart" })).toBeVisible();
 
   await page.getByRole("button", { name: "Change address" }).click();
@@ -495,7 +506,11 @@ test("signed-in cart mismatch, decline, atomic failure, replace, badge updates, 
   // Re-generate preview for Office, then mutate cart and confirm preview does not remain active
   await page.getByRole("button", { name: "Review order" }).click();
   await expect(
-    page.getByRole("heading", { name: "Checkout preview" })
+    page.getByRole("heading", { name: "Review & verify order" })
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Verify order" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Ready to place order" })
   ).toBeVisible();
   await expect(page.getByText("100 Indiranagar Main")).toBeVisible();
   expect(state.previewCalls).toBe(2);
@@ -512,7 +527,7 @@ test("signed-in cart mismatch, decline, atomic failure, replace, badge updates, 
 
   await getCartNavButton(page, isMobile).click();
   await expect(
-    page.getByRole("heading", { name: "Checkout preview" })
+    page.getByRole("heading", { name: "Ready to place order" })
   ).toBeHidden();
   await expect(page.getByRole("heading", { name: "Your cart" })).toBeVisible();
 });
